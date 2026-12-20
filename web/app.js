@@ -2746,8 +2746,11 @@ function bind() {
             if (a.i != null) body.i = a.i;
             await api('/api/power/set', body);
           }
-          toast(`${card.querySelector('.ch-name').textContent} 已设定 `
-            + `${isFinite(v) ? v.toFixed(2) + 'V' : '—'} / ${isFinite(i) ? i.toFixed(3) + 'A' : '—'}${offMsg}`);
+          const preset = devNow && !devNow.connected;
+          toast(`${card.querySelector('.ch-name').textContent} `
+            + (preset ? '已预置 ' : '已设定 ')
+            + `${isFinite(v) ? v.toFixed(2) + 'V' : '—'} / ${isFinite(i) ? i.toFixed(3) + 'A' : '—'}`
+            + (preset ? '（连接后自动写入仪器）' : offMsg));
         } catch (e) { toast(e.message, true); }
         return;
       }

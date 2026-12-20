@@ -94,6 +94,7 @@ class Dev:
         self.name = name
         self.driver = None
         self.io = threading.RLock()     # 设备 I/O 串行锁 (采集线程与界面操作共用)
+        self.pending = {}               # 电源未连接时预置的设定 {ch: {v, i}}, 连接后写入仪器
         self.meta = {"connected": False, "sim": False, "port": "", "baud": 0, "idn": "", "error": ""}
         if role == "power":
             self.channels = {
@@ -301,6 +302,7 @@ class Bench:
                                  "port": "SIM" if sim else port, "baud": baud if not sim else 0,
                                  "idn": drv.idn, "error": ""})
                 self._read_power_setpoints(dev)
+                self._apply_power_presets(dev)   # 未连接时的预置设定覆盖仪器默认值
                 if safe_start:
                     self._power_all_off(dev)
                 self.log("ok", f"{dev.name} 已连接: {dev.meta['idn']} @ {dev.meta['port']}")
@@ -404,13 +406,60 @@ class Bench:
             except Exception:  # noqa: BLE001
                 pass
 
+    @staticmethod
+    def _power_limits(dev: Dev) -> tuple[dict, float]:
+        """未连接时的量程校验: 直接取驱动类的 MAX_V/MAX_I, 不依赖已打开的串口。"""
+        entry = (MODELS.get(dev.role) or {}).get(dev.model) or {}
+        cls = entry.get("driver")
+        max_v = getattr(cls, "MAX_V", 30.0)
+        if isinstance(max_v, dict):
+            max_v = {int(k): float(v) for k, v in max_v.items()}
+        else:
+            max_v = {1: float(max_v), 2: float(max_v), 3: float(max_v)}
+        return max_v, float(getattr(cls, "MAX_I", 3.0))
+
+    def _apply_power_presets(self, dev: Dev) -> None:
+        """把未连接时预置的设定写进仪器 (connect 内调用, 在读取仪器档位之后)。"""
+        if dev.driver is None or not dev.pending:
+            return
+        done = []
+        for ch, p in list(dev.pending.items()):
+            try:
+                dev.driver.set_voltage(ch, p["v"])
+                dev.driver.set_current(ch, p["i"])
+                dev.channels[ch]["vset"] = p["v"]
+                dev.channels[ch]["iset"] = p["i"]
+                done.append(f"CH{ch} {p['v']:.2f}V/{p['i']:.3f}A")
+            except Exception as exc:  # noqa: BLE001
+                self.log("warn", f"{dev.name} CH{ch} 预置写入失败: {exc}")
+                continue
+            dev.pending.pop(ch, None)
+        if done:
+            self.log("info", f"{dev.name} 已写入连接前预置设定: {'、'.join(done)}")
+
     # ---------------- 电源控制 ----------------
     def power_set(self, dev_id: str, ch: int, volts: float | None, amps: float | None) -> dict:
         with self.lock:
             dev = self.get_dev(dev_id)
-            if dev.role != "power" or dev.driver is None:
-                raise InstrumentError("电源未连接")
+            if dev.role != "power":
+                raise InstrumentError("该设备不是电源")
             st = dev.channels[ch]
+            if dev.driver is None:
+                # 未连接: 先记成预置 (按驱动类量程校验), 连接成功后由 connect 写入仪器,
+                # 否则连上时读回的仪器默认档位会把用户先设好的参数覆盖掉
+                max_v, max_i = self._power_limits(dev)
+                vmax = max_v.get(ch, 30.0)
+                if volts is not None:
+                    if volts < 0 or volts > vmax:
+                        raise InstrumentError(f"CH{ch} 电压超出范围 0~{vmax}V")
+                    st["vset"] = volts
+                if amps is not None:
+                    if amps <= 0 or amps > max_i:
+                        raise InstrumentError(f"CH{ch} 电流上限超出范围 0~{max_i}A")
+                    st["iset"] = amps
+                dev.pending[ch] = {"v": st["vset"], "i": st["iset"]}
+                self.log("info", f"{dev.name} CH{ch} 预置 {st['vset']:.2f}V / {st['iset']:.3f}A（未连接，连接后自动写入）")
+                return self.snapshot()
             if volts is not None:
                 vmax = dev.driver.MAX_V[ch]
                 if volts < 0 or volts > vmax:
@@ -422,6 +471,7 @@ class Bench:
                     raise InstrumentError(f"CH{ch} 电流上限超出范围 0~{dev.driver.MAX_I}A")
                 dev.driver.set_current(ch, amps)
                 st["iset"] = amps
+            dev.pending.pop(ch, None)
             return self.snapshot()
 
     def power_output(self, dev_id: str, ch: int | None, on: bool) -> dict:

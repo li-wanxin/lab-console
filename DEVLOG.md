@@ -315,3 +315,22 @@ Keysight 1000X 出厂配色是 CH1 黄、CH2 绿（之前界面用蓝/橙）。�
   在 `applyTheme()` 与每帧 `drawScope()` 开头各调一次；
 - 通道卡片小圆点改用 CSS 类 `i[data-ch="n"]`，切换主题自动跟着变（不再写死内联色）；
 - 波形、左右纵轴刻度、0V 色标、触发电平虚线都读 `SCOPE_CH[ch].color`，一处改动全局生效。
+
+## 电源未连接时预置参数会在连接后丢失 (2026-12-20)
+
+**现象**: 稳压源未连接时先把 电压/限流 设好，再点连接，设定值变回仪器默认。
+**原因**: `power_set` 在 `driver is None` 时直接报「电源未连接」；连上后
+`_read_power_setpoints` 用仪器读回的 `VOLT?/CURR?` 覆盖 `vset/iset`。
+
+**改法**:
+- app.py: `Dev.pending` 记录未连接时的预置 `{ch: {v, i}}`；`power_set` 未连接时
+  按驱动类 `MAX_V/MAX_I` 校验后只更新 `vset/iset` 并入 `pending`（不报错）；
+  `connect` 里 `_read_power_setpoints` 之后调用 `_apply_power_presets`，
+  把预置写进仪器并清掉 pending，未预置的通道仍取仪器读回值；safe_start 最后关输出。
+  `power_set` 已连接时同样清 pending。
+- web/app.js: 未连接时的设定提示改为「已预置 …（连接后自动写入仪器）」。
+- tools/test_power_preset.py: 模拟模式回归（超量程拒绝 / 只改电压保留限流 /
+  连接后写入仪器且 CH2 保留读回值 / 断开后重设重连）。
+
+**验证**: 单测 ALL OK；另起 8799 实例走 HTTP: 断连时 set CH1 5V/1A、CH2 3.3V →
+sim 连接后状态仍为 5V/1A、3.3V/0.1A。
