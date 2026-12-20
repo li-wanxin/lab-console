@@ -598,6 +598,12 @@ main {
   accent-color: var(--accent); cursor: pointer;
 }
 .setters .i-slider input[type="range"]:focus { box-shadow: none; }
+/* 每 1A 一个小竖条; 左右各缩进 8px 对齐滑块行程 (拇指半径) */
+.i-ticks { position: relative; height: 6px; margin: -3px 8px 0; pointer-events: none; }
+.i-ticks i {
+  position: absolute; top: 0; width: 1px; height: 6px;
+  background: var(--dim-2); opacity: .75; transform: translateX(-50%);
+}
 .i-slider-scale {
   display: flex; justify-content: space-between; gap: 8px;
   font-family: var(--mono); font-size: 10px; color: var(--dim-2);

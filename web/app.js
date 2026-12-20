@@ -253,6 +253,16 @@ function cardSetpoints(p, o) {
 
 const V_PRESETS = [1.8, 3.3, 5, 8, 12, 15, 20, 24];
 
+/* 限流滑动条刻度：每 1A 一个小竖条（滑块从 0.1A 到 maxI） */
+function iSliderTicks(maxI) {
+  const lo = 0.1, span = Math.max(maxI - lo, 1e-9);
+  let h = '';
+  for (let v = 1; v <= maxI + 1e-9; v++) {
+    h += `<i style="left:${(((v - lo) / span) * 100).toFixed(2)}%"></i>`;
+  }
+  return h;
+}
+
 function cardHtml(o) {
   const pop = '<div class="v-presets">'
     + V_PRESETS.filter(v => v <= o.maxV)
@@ -275,7 +285,8 @@ function cardHtml(o) {
       <label class="i-field"><span>限流</span><input type="number" data-set="i" step="0.01" min="0" max="${o.maxI}"><i class="u">A</i>
         <div class="i-slider" title="拖动调整限流（每档 0.1A），也可以直接在上面的输入框里手输">
           <input type="range" data-irange min="0.1" max="${o.maxI}" step="0.1" aria-label="限流滑动条">
-          <div class="i-slider-scale"><span>0.1A</span><span>吸附 0.1A</span><span>${o.maxI}A</span></div>
+          <div class="i-ticks" aria-hidden="true">${iSliderTicks(o.maxI)}</div>
+          <div class="i-slider-scale"><span>0.1A</span><span>${o.maxI}A</span></div>
         </div>
       </label>
     </div>
