@@ -362,3 +362,14 @@ sim 连接后状态仍为 5V/1A、3.3V/0.1A。
   滑块中心一一对应（p12 组合卡 6A：刻度落在 635.5/671.5/706.5/742.5/777.5/813.5px）；
 - 组合卡（串联/并联）已验证：p12 上限 6A 显示正常，拖到 4.3A 后按并联分解为
   CH1 2.15A + CH2 2.15A（后端实测）；串联时两成员同值，走同一 change 流程。
+
+## v0.0.9 发布（2026-12-20，用户授权）
+
+APP_VERSION / setup.iss → 0.0.9；PyInstaller 重打 onedir（dist/LabConsole/）与
+onefile（dist/LabConsole-Portable.exe），ISCC 编译 Output/LabConsole-Setup-v0.0.9.exe（17.6MB）。
+本版相对 v0.0.8 累积：示波器 DSOX1102G 接入（USB USBTMC、实时波形、10×8 栅格 + 坐标轴跟随仪器、
+CH1 黄/CH2 绿配色、MAXimum 点数 31.2MSa/s、不看即停）；电源未连接预置参数连接后写入仪器；
+限流滑动条（0.1A 吸附、每 1A 刻度、手输原精度、组合卡可用）。
+冒烟：便携版与 onedir 版均启动、/api/status app_version=0.0.9、内置前端含 iSliderTicks。
+坑：PyInstaller 删旧 dist\LabConsole 被安全删除拦截（SAFE_DELETE_BULK_CONFIRM_REQUIRED）导致
+onedir 静默残留旧产物，需手动移走旧目录后重建（并核对 _internal\web 时间戳/内容）。
