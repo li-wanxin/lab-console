@@ -334,3 +334,22 @@ Keysight 1000X 出厂配色是 CH1 黄、CH2 绿（之前界面用蓝/橙）。�
 
 **验证**: 单测 ALL OK；另起 8799 实例走 HTTP: 断连时 set CH1 5V/1A、CH2 3.3V →
 sim 连接后状态仍为 5V/1A、3.3V/0.1A。
+
+## 限流加滑动条 (2026-12-20)
+
+**需求**: 限流输入框聚焦时在下方弹出滑动条，可拖动并吸附到 0.1A 一档；手输照旧。
+
+**改动**:
+- web/app.js `cardHtml`: 限流列包成 `.i-field`，下方挂 `.i-slider`（`<input type=range
+  data-irange min=0.1 max=o.maxI step=0.1>` + 刻度行 0.1A / 吸附 0.1A / maxI）。
+  组合卡 maxI 取自 COMBO_LIMITS，3 路卡 CH3 仍是 3A。
+- `renderPowerPanel`: 滑动条回位 `Math.round(iset*10)/10`（手输 0.25 之类按 0.1 吸附
+  显示）；数字框与滑动条在聚焦/拖动期间不被轮询回写，避免拖动时“顶回去”。
+- 新增 `input` 委托：拖动中只把值回显到限流数字框（`toFixed(1)`），不发请求；
+  `change` 委托新增 `[data-irange]` 分支，松手把吸附值写回数字框并派发 change，
+  复用既有设定流程（量程校验 / 组合分解 / 输出开启先关断 / 未连接预置 / toast）。
+- web/style.css: `.i-field` + `.i-slider` 浮层（绝对定位在输入框下方，右对齐 250px，
+  不撑高卡片；`html.light` 下减淡阴影；range 用 `accent-color: var(--accent)`）。
+
+**验证**: 无头 Edge 对 8799 测试实例模拟拖动（input→change）→ 后端 iset 变 1.3；
+手输 0.25 → 后端 iset 仍为 0.25（不强制吸附手输值，只有滑动条按 0.1 档走）。

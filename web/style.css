@@ -582,6 +582,29 @@ main {
 }
 .v-presets button:hover { background: var(--acc-dim); border-color: var(--acc-line); color: var(--acc-text-2); }
 
+/* 限流设定：聚焦/操作输入框时在下方弹出滑动条 (0.1A 一档吸附), 手输照旧 */
+.i-field { position: relative; }
+.i-slider {
+  display: none; position: absolute; top: 100%; right: 0; z-index: 40;
+  width: 250px; max-width: 88vw; margin-top: 2px; padding: 7px 11px 5px;
+  background: var(--panel-3); border: 1px solid var(--line-hi); border-radius: 8px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, .6);
+  cursor: default;
+}
+.i-field:focus-within .i-slider { display: block; }
+.setters .i-slider input[type="range"] {
+  display: block; width: 100%; height: 20px; margin: 0; padding: 0;
+  background: transparent; border: none; box-shadow: none;
+  accent-color: var(--accent); cursor: pointer;
+}
+.setters .i-slider input[type="range"]:focus { box-shadow: none; }
+.i-slider-scale {
+  display: flex; justify-content: space-between; gap: 8px;
+  font-family: var(--mono); font-size: 10px; color: var(--dim-2);
+  margin-top: 2px; pointer-events: none;
+}
+html.light .i-slider { box-shadow: 0 10px 26px rgba(30, 45, 70, .18); }
+
 /* 曲线轴分辨率控制 */
 .ax-ctl {
   display: flex; align-items: center; gap: 5px;

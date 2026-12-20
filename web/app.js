@@ -272,7 +272,12 @@ function cardHtml(o) {
     </div>
     <div class="setters">
       <label class="v-field"><span>电压设定</span><input type="number" data-set="v" step="0.01" min="0" max="${o.maxV}">${pop}<i class="u">V</i></label>
-      <label><span>限流</span><input type="number" data-set="i" step="0.01" min="0" max="${o.maxI}"><i class="u">A</i></label>
+      <label class="i-field"><span>限流</span><input type="number" data-set="i" step="0.01" min="0" max="${o.maxI}"><i class="u">A</i>
+        <div class="i-slider" title="拖动调整限流（每档 0.1A），也可以直接在上面的输入框里手输">
+          <input type="range" data-irange min="0.1" max="${o.maxI}" step="0.1" aria-label="限流滑动条">
+          <div class="i-slider-scale"><span>0.1A</span><span>吸附 0.1A</span><span>${o.maxI}A</span></div>
+        </div>
+      </label>
     </div>
     <div class="ch-foot"><span>${o.maxV}V/${o.maxI}A</span></div>
   </div>`;
@@ -1183,9 +1188,13 @@ function renderPowerPanel(st, d) {
 
     const vi = card.querySelector('[data-set="v"]');
     const ii = card.querySelector('[data-set="i"]');
+    const ri = card.querySelector('[data-irange]');
+    const sliderBusy = !!ri && document.activeElement === ri;   // 正在拖滑动条: 别把数字框顶回去
     const [vs, is] = cardSetpoints(d, o);
     if (vi && document.activeElement !== vi) vi.value = Number(vs).toFixed(2);
-    if (ii && document.activeElement !== ii) ii.value = Number(is).toFixed(3);
+    if (ii && document.activeElement !== ii && !sliderBusy) ii.value = Number(is).toFixed(3);
+    // 滑动条回位: 手输的小数(如 0.25)按 0.1 吸附显示, 浏览器自动取最近一档
+    if (ri && !sliderBusy) ri.value = String(Math.round(Number(is) * 10) / 10);
 
     total += Number(pw) || 0;
     if (on) onCount += 1;
@@ -2658,9 +2667,30 @@ function bind() {
     if (STATUS) { renderPowerPanel(STATUS, STATUS.devices.find(d => d.id === devId)); renderCurves(STATUS); }
   };
 
+  // 限流滑动条：拖动过程中只回显到数字框（不发请求），松手触发 change 再统一设定
+  document.addEventListener('input', ev => {
+    const t = ev.target;
+    if (!t.matches || !t.matches('[data-irange]')) return;
+    const card = t.closest('.ch');
+    const ii = card && card.querySelector('[data-set="i"]');
+    if (ii) ii.value = Number(t.value).toFixed(1);
+  });
+
   // change 委托：电源卡 / 组合下拉 / 负载 / 轴选择
   document.addEventListener('change', async ev => {
     const t = ev.target;
+
+    // 滑动条松手：把吸附后的值写回限流输入框, 再走一次既有的设定流程
+    // (校验、组合分解、输出开启时先关断、未连接时预置, 全部复用)
+    if (t.matches('[data-irange]')) {
+      const card = t.closest('.ch');
+      const ii = card && card.querySelector('[data-set="i"]');
+      if (ii) {
+        ii.value = Number(t.value).toFixed(1);
+        ii.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      return;
+    }
 
     if (t.matches('[data-combo-mode]')) {
       const sec = t.closest('.view');
