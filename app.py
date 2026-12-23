@@ -55,6 +55,11 @@ APP_VERSION = "0.0.9"
 # GitHub 发布仓库（启动时检查更新用）
 GITHUB_REPO = "li-wanxin/lab-console"
 
+# 对外 HTTP API 的契约版本（破坏性变更才 +1；增量字段不变）
+API_VERSION = 1
+# 进程启动时刻（/api/info 的 uptime 用）
+APP_START_TS = time.time()
+
 
 def list_dirs(p: str) -> dict:
     """目录选择器用：列出 p 的子目录；p 为空时列盘符。仅本机监听，无注入面。"""
@@ -1048,6 +1053,111 @@ class Bench:
             dev.state["run"] = bool(getattr(drv, "running", True))
             return self.snapshot()
 
+    def scope_wave(self, dev_id, ch: int = 1, fresh: bool = True,
+                   max_points: int = 0) -> dict:
+        """供自动化/外部程序取一帧示波器波形（不依赖界面是否在看示波器页）。
+
+        fresh=True  立即向仪器要一帧（运行中约 0.25–0.5s；需已连接）
+        fresh=False 直接用采集线程缓存的最近一帧（无缓存时自动改为现场抓取）
+        max_points  0 = 返回全部点（MAXimum：运行中约 6.25 万点，停采 10 万点）；
+                    >1 时按 min/max 包络压缩到不超过该点数（保留极值，避免混叠）
+        """
+        try:
+            ch = int(ch)
+            max_points = int(max_points or 0)
+        except (TypeError, ValueError):
+            raise InstrumentError("参数需为整数: ch / max_points")
+        if ch not in (1, 2):
+            raise InstrumentError("通道只能是 1 或 2")
+        with self.lock:
+            dev = self.get_dev(dev_id)
+            if dev.role != "scope":
+                raise InstrumentError("该设备不是示波器")
+            if dev.driver is None:
+                raise InstrumentError(f"{dev.name} 未连接")
+            cached = (dev.state.get("wave") or {}).get(ch)
+            cached_sc = dev.state.get("scales") or {}
+        drv = dev.driver
+        ts = time.time()
+        w = None if fresh else cached
+        if w is None:
+            fresh = True
+        sc = cached_sc
+        if fresh:
+            with dev.io:                     # 与采集线程共用 USB 链路, 必须串行
+                w = drv.waveform(ch)
+                try:
+                    sc = drv.scales()
+                except InstrumentError:
+                    pass
+                try:
+                    meas = drv.measurements()   # 约 75ms, 四个测量槽位一次取回
+                except InstrumentError:
+                    meas = {}
+            with self.lock:
+                wave = dev.state.setdefault("wave", {})
+                wave[ch] = w
+                if sc:
+                    dev.state["scales"] = sc
+                for c in (1, 2):
+                    m = meas.get(c) or meas.get(str(c)) or {}
+                    if "vpp" in m:
+                        dev.channels[c]["vpp"] = m["vpp"]
+                    if "freq" in m:
+                        dev.channels[c]["freq"] = m["freq"]
+                ys = w.get("y") or []
+                if ys:
+                    dev.channels[ch]["vavg"] = sum(ys) / len(ys)
+                    m = meas.get(ch) or meas.get(str(ch)) or {}
+                    if "vpp" not in m:
+                        dev.channels[ch]["vpp"] = max(ys) - min(ys)
+                dev.state["run"] = bool(getattr(drv, "running", True))
+                built = dev._build_wave_view(ch)
+                if built:
+                    dev.state.setdefault("wave_view", {})[f"ch{ch}"] = built
+        with self.lock:
+            meta = dict(dev.channels[ch])
+            run_state = bool(dev.state.get("run", getattr(drv, "running", True)))
+            sc = dev.state.get("scales") or sc
+        csc = (sc.get("ch") or {}).get(ch) or (sc.get("ch") or {}).get(str(ch)) or {}
+        ys = list(w.get("y") or [])
+        dx0 = float(w.get("dx") or 0.0)
+        x0 = float(w.get("x0") or 0.0)
+        n0 = len(ys)
+        out = {
+            "dev": dev.id, "ch": ch, "fresh": bool(fresh), "ts": ts,
+            "x0": x0, "dx": dx0, "n": n0, "n_original": n0,
+            "t_end": (x0 + (n0 - 1) * dx0) if n0 else x0,   # 时间: t[i] = x0 + i*dx
+            "vdiv": float(csc.get("vdiv") or 0.0),
+            "off": float(csc.get("off") or 0.0),
+            "tdiv": float(sc.get("tdiv") or 0.0),
+            "trig": float(sc.get("trig") or 0.0),
+            "srate": float(sc.get("srate") or 0.0),
+            "run": run_state,
+            "vpp": float(meta.get("vpp") or 0.0),
+            "vavg": float(meta.get("vavg") or 0.0),
+            "freq": float(meta.get("freq") or 0.0),
+            "downsampled": False,
+        }
+        if max_points > 1 and n0 > max_points:
+            per = max(1, max_points // 2)          # 每对 (min,max) 两点
+            step = -(-n0 // per)
+            pts: list[float] = []
+            for i in range(0, n0, step):
+                seg = ys[i:i + step]
+                lo, hi = min(seg), max(seg)
+                if seg.index(lo) <= seg.index(hi):
+                    pts.extend((lo, hi))
+                else:
+                    pts.extend((hi, lo))
+            out["y"] = [round(float(v), 6) for v in pts]
+            out["dx"] = dx0 * step
+            out["n"] = len(pts)
+            out["downsampled"] = True
+        else:
+            out["y"] = [round(float(v), 6) for v in ys]
+        return out
+
     def _safety_check(self) -> None:
         """软件保护: 负载功率/电源电流越限自动脱扣。"""
         if not self.limits.get("auto_trip"):
@@ -1425,6 +1535,77 @@ class Bench:
         self.log("ok", f"记录 #{rec['id']} 已导出 {len(rows)} 点 ({what.rstrip(' + ')}) → {path}")
         return {"ok": True, "path": path, "count": len(rows),
                 "overview": overview, "chart": chart}
+
+    def record_data(self, rid) -> dict:
+        """取一条记录的采样数据（面向自动化/外部程序）。
+
+        rid 可以是录制中的，也可以是已停止待导出的；导出/丢弃后记录即消失。
+        返回 {columns, rows}，rows 第一列 t 为 epoch 秒，其余列与 columns[1:] 对应。
+        """
+        try:
+            rid_i = int(rid)
+        except (TypeError, ValueError):
+            raise InstrumentError("缺少或非法的记录 id")
+        with self.lock:
+            rec = self.recordings.get(rid_i) or self.pending_exports.get(rid_i)
+            if rec is None:
+                raise InstrumentError("记录不存在（可能已导出或被丢弃）")
+            status = "recording" if rid_i in self.recordings else "stopped"
+            rows = list(rec["rows"])
+            meta = {
+                "id": rid_i, "dev": rec["dev"], "role": rec["role"],
+                "channels": rec.get("channels"), "outputs": rec.get("outputs") or [],
+                "interval": rec.get("interval", POLL_INTERVAL),
+                "t0": rec.get("t0"),
+                "t1": rec.get("t1") or (rows[-1]["t"] if rows else rec.get("t0")),
+                "path": rec.get("path"), "count": len(rows), "status": status,
+            }
+        cols = recording.rec_columns(rec)
+        names = ["t"] + [c[0] for c in cols[1:]]
+        out_rows = []
+        for h in rows:
+            line = [h["t"]]
+            for _, fn in cols[1:]:
+                try:
+                    line.append(fn(h))
+                except Exception:  # noqa: BLE001
+                    line.append(None)
+            out_rows.append(line)
+        meta.update({"columns": names, "rows": out_rows})
+        return meta
+
+    def state(self) -> dict:
+        """轻量状态快照（面向自动化轮询）：实时值 + 状态摘要，不含历史曲线与波形载荷。
+
+        与 snapshot() 的区别: 去掉 history/recent/models/ports 以及示波器 wave
+        （波形请用 scope_wave / GET /api/scope/wave 单独取）。
+        """
+        with self.lock:
+            devs = []
+            for d in self.devices.values():
+                p = d.payload()
+                if d.role == "scope":
+                    p.pop("wave", None)
+                devs.append(p)
+            return {
+                "ts": time.time(),
+                "app_version": APP_VERSION,
+                "api_version": API_VERSION,
+                "devices": devs,
+                "limits": dict(self.limits),
+                "sweep": {k: self.sweep.get(k) for k in
+                          ("running", "type", "progress", "total", "message")},
+                "busy": bool(self._busy),
+                "buffered": len(self.history),
+                "recordings": self._rec_list(),
+                "pending": [
+                    {"id": r["id"], "dev": r["dev"], "role": r["role"],
+                     "t0": r["t0"], "path": r["path"], "count": len(r["rows"])}
+                    for r in self.pending_exports.values()
+                ],
+                "alerts": list(self.alerts)[:10],
+            }
+
     # ---------------- 快照 ----------------
     def snapshot(self) -> dict:
         with self.lock:
@@ -1517,6 +1698,46 @@ class Handler(BaseHTTPRequestHandler):
             if watch:
                 BENCH.mark_watch(watch)
             return self._json(BENCH.snapshot())
+        if path == "/api/state":
+            # 轻量状态: 自动化轮询用 (不含历史曲线/波形), ?watch=<dev> 同 /api/status
+            qs = parse_qs(urlparse(self.path).query)
+            watch = (qs.get("watch") or [""])[0].strip()
+            if watch:
+                BENCH.mark_watch(watch)
+            return self._json(BENCH.state())
+        if path == "/api/info":
+            # 握手/探活: 版本、进程、设备清单摘要 (不触发任何仪器通信)
+            with BENCH.lock:
+                devs = [{"id": d.id, "role": d.role, "name": d.name, "model": d.model,
+                         "connected": bool(d.meta.get("connected")) or d.driver is not None,
+                         "sim": bool(d.meta.get("sim"))}
+                        for d in BENCH.devices.values()]
+            return self._json({
+                "ok": True, "app_version": APP_VERSION, "api_version": API_VERSION,
+                "pid": os.getpid(), "started": APP_START_TS,
+                "uptime": round(time.time() - APP_START_TS, 3),
+                "host": self.server.server_address[0],
+                "port": self.server.server_address[1],
+                "devices": devs,
+                "docs": "docs/API.md",
+            })
+        if path == "/api/scope/wave":
+            qs = parse_qs(urlparse(self.path).query)
+            dev = (qs.get("dev") or [""])[0]
+            ch = (qs.get("ch") or ["1"])[0]
+            fresh = (qs.get("fresh") or ["1"])[0].strip().lower() not in ("0", "false", "no", "off")
+            mp = (qs.get("max_points") or ["0"])[0]
+            try:
+                return self._json(BENCH.scope_wave(dev, ch, fresh, mp))
+            except (InstrumentError, ValueError) as exc:
+                return self._json({"error": str(exc)}, 400)
+        if path == "/api/record/data":
+            qs = parse_qs(urlparse(self.path).query)
+            rid = (qs.get("id") or [""])[0]
+            try:
+                return self._json(BENCH.record_data(rid))
+            except (InstrumentError, ValueError) as exc:
+                return self._json({"error": str(exc)}, 400)
         if path == "/api/ports":
             return self._json({"ports": list_serial_ports(), "has_serial": HAS_SERIAL})
         if path == "/api/fs/list":
@@ -1596,6 +1817,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(BENCH.scope_action(body["dev"], str(body.get("action", ""))))
             if path == "/api/estop":
                 return self._json(BENCH.estop())
+            if path == "/api/shutdown":
+                # 外部自动化收尾用: 先急停(关输出)再退出进程; 先回包, 0.4s 后真正退出
+                BENCH.estop()
+                clear_api_info()
+                threading.Timer(0.4, _exit_now).start()
+                return self._json({"ok": True, "shutting_down": True,
+                                   "app_version": APP_VERSION})
             if path == "/api/instrument/add":
                 return self._json(BENCH.add_instrument(body.get("role", ""), body.get("model")))
             if path == "/api/instrument/remove":
@@ -1660,6 +1888,53 @@ def build_server(host: str = "127.0.0.1", port: int = 0) -> ThreadingHTTPServer:
     return srv
 
 
+# --------------------------------------------------------------------------- #
+# 服务发现: 把监听地址写到固定文件, 外部程序/脚本据此找到 API
+#   Windows: %APPDATA%/LabConsole/api.json ; macOS/Linux 见 sysenv.app_data_dir()
+# --------------------------------------------------------------------------- #
+_API_INFO = "api.json"
+
+
+def api_info_path() -> Path:
+    return sysenv.app_data_dir() / _API_INFO
+
+
+def write_api_info(port: int, host: str = "127.0.0.1") -> Path:
+    """写 api.json（覆盖式小文件）。内容：host/port/url/pid/app_version/api_version/started。"""
+    p = api_info_path()
+    info = {"host": host, "port": int(port), "url": f"http://{host}:{port}/",
+            "pid": os.getpid(), "app_version": APP_VERSION,
+            "api_version": API_VERSION, "started": APP_START_TS}
+    try:
+        p.write_text(json.dumps(info, ensure_ascii=False), "utf-8")
+        BENCH.log("info", f"HTTP API 就绪: http://{host}:{port}/api/ · 服务信息: {p}")
+    except OSError:
+        pass
+    return p
+
+
+def clear_api_info() -> None:
+    """退出时清理 api.json（只删本进程写的那份）。"""
+    try:
+        p = api_info_path()
+        d = json.loads(p.read_text("utf-8"))
+        if int(d.get("pid") or 0) == os.getpid():
+            p.unlink()
+    except (OSError, ValueError):
+        pass
+
+
+def _exit_now() -> None:
+    """立即终止进程（/api/shutdown 用）：先关输出/释放串口, 再硬退出。"""
+    try:
+        shutdown()
+    except Exception:  # noqa: BLE001
+        pass
+    finally:
+        clear_api_info()
+        os._exit(0)
+
+
 def shutdown() -> None:
     """退出前关断所有输出并释放串口。"""
     try:
@@ -1689,10 +1964,12 @@ def main() -> None:
 
     srv = build_server(args.host, args.port)
     url = f"http://{args.host}:{srv.server_address[1]}/"
+    info_path = write_api_info(srv.server_address[1], args.host if args.host != "0.0.0.0" else "127.0.0.1")
     print("=" * 56)
     print("  Lab Console  |  IT6302 电源 + IT8511A+ 电子负载")
     print("=" * 56)
     print(f"  界面地址: {url}")
+    print(f"  API 文档: docs/API.md · 服务信息: {info_path}")
     print(f"  pyserial: {'已安装' if HAS_SERIAL else '未安装 (仅模拟模式)'}")
     print("  按 Ctrl+C 退出")
     print("=" * 56)
@@ -1704,6 +1981,7 @@ def main() -> None:
         print("\n正在退出, 关闭仪器输出…")
     finally:
         shutdown()
+        clear_api_info()
         srv.server_close()
 
 

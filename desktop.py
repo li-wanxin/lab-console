@@ -7,11 +7,17 @@ Lab Console —— 桌面版入口
     python desktop.py          # 直接从源码运行
     dist/LabConsole-Portable.exe  # 打包后的成品 (显示名 Lab Console)
 
-界面与后端在本机回环地址通信（127.0.0.1，端口随机），外部无法访问。
+界面与后端在本机回环地址通信（127.0.0.1，默认随机端口），外部无法直接访问；
+实际监听的 host/port 写入用户数据目录的 api.json（见 app.api_info_path），
+供本机其他程序/自动化脚本发现。可选参数:
+    --port N        固定 API 端口（也可用环境变量 LAB_CONSOLE_PORT）
+    --headless      不打开窗口，只运行 HTTP API 服务
 """
 
 from __future__ import annotations
 
+import argparse
+import os
 import sys
 import threading
 import time
@@ -137,12 +143,35 @@ def _window_size() -> tuple[int, int]:
     return w, h
 
 
-def _start_server() -> tuple[threading.Thread, str]:
-    srv = backend.build_server("127.0.0.1", 0)
-    port = srv.server_address[1]
+def _start_server(port: int = 0) -> tuple[threading.Thread, str]:
+    """启动本地 HTTP 服务, 并把实际端口写入 api.json 供外部程序发现。
+
+    port=0 随机端口; 指定端口被占用时退回随机端口（仍可通过 api.json 找到）。
+    """
+    srv = None
+    if port:
+        try:
+            srv = backend.build_server("127.0.0.1", port)
+        except OSError as exc:
+            print(f"端口 {port} 不可用（{exc}），改用随机端口")
+    if srv is None:
+        srv = backend.build_server("127.0.0.1", 0)
+    real = srv.server_address[1]
+    backend.write_api_info(real)
     t = threading.Thread(target=srv.serve_forever, daemon=True, name="http")
     t.start()
-    return t, f"http://127.0.0.1:{port}/"
+    return t, f"http://127.0.0.1:{real}/"
+
+
+def _parse_args() -> argparse.Namespace:
+    ap = argparse.ArgumentParser(description="Lab Console 桌面版")
+    ap.add_argument("--port", type=int,
+                    default=int(os.environ.get("LAB_CONSOLE_PORT") or 0),
+                    help="HTTP API 端口（默认 0=随机；也可用环境变量 LAB_CONSOLE_PORT）")
+    ap.add_argument("--headless", action="store_true",
+                    help="不打开窗口，只运行 HTTP API 服务（供外部自动化系统调用）")
+    args, _unknown = ap.parse_known_args()   # 忽略打包器/系统可能传入的额外参数
+    return args
 
 
 def main() -> None:
@@ -152,8 +181,23 @@ def main() -> None:
         except Exception:  # noqa: BLE001
             pass
 
+    args = _parse_args()
     _acquire_mutex()
-    _thread, url = _start_server()
+    _thread, url = _start_server(args.port)
+    print(f"API 就绪: {url}api/  服务信息: {backend.api_info_path()}")
+
+    # 无窗口模式: 纯 HTTP API 服务（自动化测试系统/被其他软件调用时用）
+    if args.headless:
+        try:
+            while True:
+                time.sleep(1)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            backend.clear_api_info()
+            backend.shutdown()
+            os._exit(0)
+        return
 
     try:
         import webview
@@ -164,6 +208,9 @@ def main() -> None:
             while True:
                 time.sleep(1)
         except KeyboardInterrupt:
+            pass
+        finally:
+            backend.clear_api_info()
             backend.shutdown()
         return
 
@@ -197,10 +244,10 @@ def main() -> None:
             pass
     finally:
         backend.shutdown()
+        backend.clear_api_info()
         print("已退出，仪器输出已关闭")
         # 强制结束进程: 不给残留线程/WebView2 子进程拖住退出的机会,
         # 避免覆盖安装时 Inno 卡在"关闭应用程序"
-        import os
         os._exit(0)
 
 

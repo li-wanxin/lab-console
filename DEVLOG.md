@@ -373,3 +373,37 @@ CH1 黄/CH2 绿配色、MAXimum 点数 31.2MSa/s、不看即停）；电源未�
 冒烟：便携版与 onedir 版均启动、/api/status app_version=0.0.9、内置前端含 iSliderTicks。
 坑：PyInstaller 删旧 dist\LabConsole 被安全删除拦截（SAFE_DELETE_BULK_CONFIRM_REQUIRED）导致
 onedir 静默残留旧产物，需手动移走旧目录后重建（并核对 _internal\web 时间戳/内容）。
+
+## 自动化集成支持：API 评审 + 增补 + 文档 (2026-12-23)
+
+**背景**: 用户计划做「自动化的多仪器联合控制测试系统」，可能在本软件内实现，也可能由外部
+软件调用本软件的 API。评审现有 HTTP 接口后补齐了以下缺口（不改版本号、未发版）。
+
+**原有已支持**: 设备增删/连接、电源设定/输出、负载设定/输入、示波器 run/stop/single/auto/
+通道/rate、扫描、记录开始/停止/导出、急停、limits、自检。
+
+**本次新增/修改**:
+- **服务发现**: 启动后写 `sysenv.app_data_dir()/api.json`（host/port/url/pid/version/
+  api_version/started），正常退出或 `/api/shutdown` 清理（`app.write_api_info`/`clear_api_info`）。
+  桌面版支持 `--port N` / 环境变量 `LAB_CONSOLE_PORT`（被占用退回随机）、`--headless`（不开窗口
+  只跑 API）；`app.py --port` 浏览器/纯服务模式同样写 api.json。`API_VERSION = 1` 常量。
+- **`GET /api/info`**: 握手/探活（版本、pid、uptime、端口、设备摘要），不触发仪器通信。
+- **`GET /api/state`**: 轻量快照（约 2KB，去掉 history/wave/models/ports），支持 `?watch=d3`；
+  自动化轮询用它，`/api/status` 仍为界面全量快照。
+- **`GET /api/scope/wave`** (`Bench.scope_wave`): 同步取一帧示波器波形，独立于界面 watch；
+  `fresh=0` 用缓存，`max_points` 做 min/max 包络压缩；返回 x0/dx/n/t_end/vdiv/off/tdiv/trig/
+  srate/run/vpp/vavg/freq/y/downsampled/n_original；同步刷新 channels 与 wave_view 缓存。
+- **`GET /api/record/data`** (`Bench.record_data`): 录制中/已停止记录都能取 `{columns, rows}` JSON
+  （复用 `recording.rec_columns`）；导出/丢弃后返回 400。
+- **`POST /api/shutdown`**: 先急停(estop) → 清 api.json → 0.4s 后 shutdown()+os._exit（避免硬杀
+  进程后仪器输出仍开着）。
+- 文档: `docs/API.md`（HTTP 参考 + 能力评估 + 自动化脚本示例 + 安全提示 + 限制）、
+  `docs/API_PYTHON.md`（Bench/Dev/instruments/recording 同进程 API）、README 方式 D、
+  ARCHITECTURE 新增「对外 API 与自动化」。
+- 回归: `tools/test_api_automation.py`（自建服务 + 模拟设备）：info/state/scope wave（现场、
+  缓存、压缩、错误通道 400）/record data（录制中、停止后、导出后消失）/estop 全部通过；
+  8760 端口 headless 实测 `/api/shutdown` 退出且 api.json 清理；`tools/test_power_preset.py` 仍通过；
+  窗口版启动后 api.json 与 /api/info /api/state /api/status 正常。
+
+**未做(写入文档限制)**: 示波器时基/垂直/触发细调 API、示波器记录导出、SSE/WebSocket 推送、鉴权、
+内置序列引擎。

@@ -80,6 +80,15 @@ python -m PyInstaller --onefile --windowed --name "LabConsole-Portable" ^
   --icon app.ico --add-data "web;web" desktop.py
 ```
 
+### 方式 D：给自动化系统 / 其他软件调用（HTTP API）
+
+软件内置一套本机 HTTP API，可被测试脚本或外部自动化系统直接调用（连接/设定/开关输出/取示波器波形/记录/急停/退出）：
+
+- 监听地址写在 `%APPDATA%\LabConsole\api.json`（Windows；macOS/Linux 见文档），外部程序读它即可找到端口；
+- 可固定端口并免窗口运行：`LabConsole.exe --headless --port 8765`，或 `python app.py --port 8765 --no-browser`；
+- 常用接口：`GET /api/info`、`GET /api/state`、`GET /api/scope/wave`、`GET /api/record/data`、`POST /api/power/set`、`POST /api/load/set`、`POST /api/estop`、`POST /api/shutdown`；
+- 完整参考：[`docs/API.md`](docs/API.md)（HTTP，外部程序用）与 [`docs/API_PYTHON.md`](docs/API_PYTHON.md)（软件内 Python 调用）。
+
 ### 没有硬件也能看界面
 
 勾选左侧 **"模拟模式"** 再点连接，两台设备会以联动模型运行（电源带 0.06Ω 输出内阻，负载按 CC/CV/CR/CP 计算电流），扫描和曲线都能跑通。可以先用它熟悉操作。
@@ -226,7 +235,7 @@ python -m PyInstaller --onefile --windowed --name "LabConsole-Portable" ^
 - `dist/` 的 exe 为旧版本打包产物，落后于当前源码，需重新打包。
 - 导出的是内存里缓存的数据（最多约 4.4 小时），程序关掉就没了；需要长时间记录请定期导出。
 - IT6302 的 CH1+CH2 串联/并联模式（`OUTP:SER` / `OUTP:PAR`）未做进界面——涉及实际接线，误操作风险高，需要的话在面板上设。
-- 桌面版内部用本机回环地址（127.0.0.1，端口随机）通信，外部访问不到；网页模式同理，只监听本机。
+- 桌面版内部用本机回环地址（127.0.0.1，端口随机）通信；实际端口写在 `api.json` 供本机程序发现，默认不对局域网开放；API 无鉴权（详见 `docs/API.md`）。
 
 ---
 
@@ -243,6 +252,9 @@ lab-console/（本地目录暂名 itech-bench）
 │   └── app.js            # 界面逻辑 + Canvas 绘图
 ├── tools/
 │   └── shot.py           # 开发用固定窗口截图工具（界面验收）
+├── docs/
+│   ├── API.md            # HTTP API 参考（外部自动化程序调用）
+│   └── API_PYTHON.md     # Python API 参考（软件内调用 Bench/驱动）
 ├── preview/              # v28 以来各版本的界面截图记录
 ├── DEVLOG.md             # 开发与变更记录（接手必读）
 ├── app.ico               # 程序图标

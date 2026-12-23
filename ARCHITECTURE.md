@@ -84,3 +84,23 @@ MODELS["load"]["IT8512"] = {
 
 平台差异全部收敛在 `sysenv.py`; 构建用 `build.sh`。产品代码目前
 **没有** Windows 专属 API (`os.startfile`/`APPDATA`/盘符枚举已全部收编)。
+
+## 对外 API 与自动化 (v0.0.9+)
+
+- HTTP 层 (`Handler`) 是全部能力的唯一对外门面，前端与外部脚本走同一套接口；
+  文档: `docs/API.md`（HTTP）/ `docs/API_PYTHON.md`（同进程 Python 调用）。
+- **服务发现**: 启动后把实际监听地址写到 `sysenv.app_data_dir()/api.json`
+  (`app.write_api_info`)，正常退出/`/api/shutdown` 时清理；`desktop.py --port N`
+  或环境变量 `LAB_CONSOLE_PORT` 可固定端口；`--headless` 只跑 API 不开窗口。
+- **轮询分层**: `/api/status` 是界面用全量快照（含 history/wave，20KB+）；
+  `/api/state` 是自动化用轻量快照（约 2KB，剔除 history/wave）；
+  外接系统按需选，不要用 `/api/status` 做高频轮询。
+- **示波器取数**: `Bench.scope_wave()`（`GET /api/scope/wave`）独立于界面
+  `watch` 机制，同步抓一帧（`fresh=1`）或读缓存（`fresh=0`），可 `max_points`
+  做 min/max 包络压缩；内部与 `_scope_poll` 共用 `Dev.io` 锁。
+- **记录数据**: `Bench.record_data()`（`GET /api/record/data`）复用
+  `recording.rec_columns()` 输出 JSON 行列，录制中/已停止都能取；导出后释放。
+- **安全边界**: 仅绑 `127.0.0.1`、无鉴权；`/api/estop` 急停、`/api/limits`
+  自动脱扣、`/api/shutdown` 先急停再退出（避免硬杀进程留下输出开启）。
+- 并发语义: `Bench.lock` 串行全部设备操作（连接/扫描会阻塞其它请求数秒），
+  `Dev.io` 串行单台仪器驱动调用；新增 Bench 方法须自带加锁，返回值应可被 `json.dumps`。
