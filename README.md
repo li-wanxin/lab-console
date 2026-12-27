@@ -82,6 +82,8 @@ python -m PyInstaller --onefile --windowed --name "LabConsole-Portable" ^
 
 ### 方式 D：给自动化系统 / 其他软件调用（HTTP API）
 
+示波器页会列出仪器的当前设置（水平/时基、触发类型·源·斜率·电平·扫描·状态、采集类型·采样率·记录长度，以及每个通道的 V/div·偏置·耦合·探头·带宽·阻抗），通道读数里 Pk-Pk 与 频率 是仪器自动测量直读，Vrms / Vavg / Vmax / Vmin 由本机按回读波形计算，界面上均标注来源。
+
 软件内置一套本机 HTTP API，可被测试脚本或外部自动化系统直接调用（连接/设定/开关输出/取示波器波形/记录/急停/退出）：
 
 - 监听地址写在 `%APPDATA%\LabConsole\api.json`（Windows；macOS/Linux 见文档），外部程序读它即可找到端口；

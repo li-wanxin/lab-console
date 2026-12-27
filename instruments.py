@@ -719,6 +719,7 @@ class DSOX1102G:
     MAX_POINTS = 100000               # 请求点数; 实测运行中给 62500 点, 停采给 100000 点
     PRE_TTL = 8.0                     # 波形元信息有效期 (秒), 到期或时基变化时重取
     MEAS_SLOTS = 4                    # 1000X 同时最多 4 项自动测量
+    STATIC_TTL = 1.0                  # 静态设置 (耦合/探头/触发类型等) 的刷新间隔 (秒)
 
     @classmethod
     def parse_port(cls, port: str) -> tuple[int, int]:
@@ -750,6 +751,8 @@ class DSOX1102G:
         self._wave_ch = 0
         self._last_tdiv = 0.0             # 最近一次时基, 用于感知前面板改档
         self._last_tpos = None            # 最近一次水平延迟 (:TIMebase:POSition), 改延迟时记录起点 x0 也变
+        self._static: dict = {}           # 静态设置缓存 (变化慢, 按 STATIC_TTL 刷新)
+        self._static_t = 0.0
         self._meas_ready = False
         try:
             self.link.write(":WAVeform:FORMat BYTE")
@@ -814,6 +817,7 @@ class DSOX1102G:
         self.link.write(":AUToscale")
         time.sleep(1.2)               # 自动设置需要几帧稳定
         self._pre.clear()
+        self._static_t = 0.0          # 自动设置会改量程/耦合/触发等, 静态设置缓存作废
         self.setup_measurements()     # 自动设置会清空原有测量项
 
     # ---------- 测量 ----------
@@ -847,13 +851,61 @@ class DSOX1102G:
             if key is None:
                 continue
             v = parse_float(val)
-            if abs(v) >= 1e30:        # 9.9E+37 = 该通道测不出此项
-                v = 0.0
+            if abs(v) >= 1e30:        # 9.9E+37 = 该通道测不出此项 → None (界面显示 —)
+                v = None
             out.setdefault(ch, {})[key] = v
         return out
 
+    def _read_static_settings(self) -> dict:
+        """读"变化慢"的设置: 耦合/探头/带宽/触发类型/采集类型等 (合计约 30ms)。
+
+        这些设置改频率低, 按 STATIC_TTL 刷新即可; 每帧全读会把波形帧率拉低。
+        """
+        q = self.link.query
+
+        def g(cmd: str) -> str:
+            try:
+                return q(cmd).strip()
+            except InstrumentError:
+                return ""
+
+        def num(cmd: str) -> float:
+            try:
+                return parse_float(g(cmd))
+            except InstrumentError:
+                return 0.0
+
+        out = {
+            "tmode": g(":TIMebase:MODE?"),
+            "tref": g(":TIMebase:REFerence?"),
+            "trig_mode": g(":TRIGger:MODE?"),
+            "trig_src": g(":TRIGger:EDGE:SOURce?"),
+            "trig_slope": g(":TRIGger:EDGE:SLOPe?"),
+            "trig_holdoff": num(":TRIGger:HOLDoff?"),
+            "trig_nrej": num(":TRIGger:NREJect?") > 0.5,
+            "trig_hf": num(":TRIGger:HFReject?") > 0.5,
+            "acq_type": g(":ACQuire:TYPE?"),
+            "acq_mode": g(":ACQuire:MODE?"),
+            "acq_points": int(round(num(":ACQuire:POINts?"))),
+            "ch": {},
+        }
+        for ch in (1, 2):
+            out["ch"][ch] = {
+                "coupling": g(f":CHANnel{ch}:COUPling?"),
+                "probe": num(f":CHANnel{ch}:PROBe?"),
+                "bw": num(f":CHANnel{ch}:BANDwidth?"),
+                "invert": num(f":CHANnel{ch}:INVert?") > 0.5,
+                "imp": g(f":CHANnel{ch}:IMPedance?"),
+            }
+        return out
+
     def scales(self) -> dict:
-        """读档位信息 (设置类查询 1–2ms, 可每帧调用)。"""
+        """读档位/触发/采集设置 (单条查询 1–2ms)。
+
+        每帧读动态项: 时基/水平延迟、触发电平/扫描、通道 V/div、偏置、开关、运行/触发状态;
+        静态项 (耦合/探头/带宽/反相/阻抗/采集类型/记录长度/参考点/触发源等) 按 STATIC_TTL
+        刷新 —— 前面板改了最多滞后 1 秒显示, 换回波形帧率不降。
+        """
         q = self.link.query
         tdiv = parse_float(q(":TIMebase:SCALe?"))
         self._last_tdiv = tdiv
@@ -861,11 +913,8 @@ class DSOX1102G:
         if self._last_tpos is not None and abs(tpos - self._last_tpos) > 1e-12:
             self._pre.clear()             # 水平延迟变了 → 记录起点 x0 变, 元信息缓存作废
         self._last_tpos = tpos
-        out = {"tdiv": tdiv,
-               "tpos": tpos,
-               "trig": 0.0,
-               "srate": 0.0,
-               "ch": {}}
+        out = {"tdiv": tdiv, "tpos": tpos, "trig": 0.0, "srate": 0.0,
+               "trig_sweep": "", "ch": {}}
         try:
             out["srate"] = parse_float(q(":ACQuire:SRATe?"))   # 仪器内部采集率
         except InstrumentError:
@@ -874,12 +923,35 @@ class DSOX1102G:
             out["trig"] = parse_float(q(":TRIGger:LEVel?"))
         except InstrumentError:
             pass
+        try:
+            out["trig_sweep"] = q(":TRIGger:SWEep?").strip()
+        except InstrumentError:
+            pass
+        # 运行/触发状态: Operation Status Condition Register
+        #   bit3 = Run (未停采) / bit5 = Wait Trig (触发已武装, 等待触发) / bit11 = 50Ω 输入过载
+        try:
+            cond = int(round(parse_float(q(":OPERegister:CONDition?"))))
+            run_bit = bool(cond & 0x08)
+            out["acq_running"] = run_bit        # 以仪器为准: 前面板 RUN/STOP、单次触发完成都会同步
+            out["trig_status"] = "stop" if not run_bit else ("wait" if cond & 0x20 else "run")
+            out["overload"] = bool(cond & 0x800)
+        except (InstrumentError, ValueError):
+            pass
         for ch in (1, 2):
             out["ch"][ch] = {
                 "vdiv": parse_float(q(f":CHANnel{ch}:SCALe?")),
                 "off": parse_float(q(f":CHANnel{ch}:OFFSet?")),
                 "on": parse_float(q(f":CHANnel{ch}:DISPlay?")) > 0.5,
             }
+        if not self._static or (time.time() - self._static_t) >= self.STATIC_TTL:
+            self._static = self._read_static_settings()
+            self._static_t = time.time()
+        st = self._static
+        for k in ("tmode", "tref", "trig_mode", "trig_src", "trig_slope", "trig_holdoff",
+                  "trig_nrej", "trig_hf", "acq_type", "acq_mode", "acq_points"):
+            out[k] = st.get(k, "")
+        for ch in (1, 2):
+            out["ch"][ch].update((st.get("ch") or {}).get(ch) or {})
         return out
 
     def measure(self, ch: int = 1) -> dict:
@@ -1026,10 +1098,21 @@ class SimScope:
         return {ch: self.measure(ch) for ch in (1, 2)}
 
     def scales(self) -> dict:
-        """模拟 1V/div、10ms/div, 与真实面板布局一致。"""
+        """模拟 1V/div、10ms/div, 与真实面板布局一致 (字段与 DSOX1102G 对齐)。"""
+        run = bool(self.running)
         return {"tdiv": 0.01, "tpos": 0.0, "trig": 0.0, "srate": 1e6,
+                "trig_sweep": "AUTO",
+                "acq_running": run,
+                "trig_status": "wait" if run else "stop",
+                "overload": False,
+                "tmode": "MAIN", "tref": "CENT",
+                "trig_mode": "EDGE", "trig_src": "CHAN1", "trig_slope": "POS",
+                "trig_holdoff": 5e-8, "trig_nrej": False, "trig_hf": False,
+                "acq_type": "NORM", "acq_mode": "RTIM", "acq_points": self.POINTS,
                 "ch": {ch: {"vdiv": 0.5 if ch == 1 else 1.0,
-                            "off": 0.0, "on": ch in self.ch}
+                            "off": 0.0, "on": ch in self.ch,
+                            "coupling": "DC", "probe": 10.0, "bw": 2e8,
+                            "invert": False, "imp": "ONEM"}
                        for ch in (1, 2)}}
 
     def setup_measurements(self) -> None:

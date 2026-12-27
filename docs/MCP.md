@@ -164,7 +164,7 @@ devices[{id, role, name, model, connected, sim}], docs`。不触发仪器通信�
 
 返回：`ts, app_version, api_version, devices[], limits, sweep{running,type,progress,total,message},
 busy, buffered, recordings[], pending[], alerts[]`。devices 里：电源 `channels{"1":{vset,iset,on,v,i,p}}`、
-负载 `mode/level/on/v/i/p/range`、示波器 `channels{"1":{vpp,vavg,freq,on}}/run/scope{tdiv,tpos,trig,srate,fps,frame,frame_ms}`
+负载 `mode/level/on/v/i/p/range`、示波器 `channels{"1":{vpp,freq,vavg,vrms,vmax,vmin,on}}/run/scope{tdiv,tpos,trig,srate,fps,frame,frame_ms,tmode,tref,trig_mode,trig_src,trig_slope,trig_sweep,trig_status,trig_holdoff,trig_nrej,trig_hf,acq_type,acq_mode,acq_points,overload,ch{"1":{vdiv,off,coupling,probe,bw,invert,imp},"2":{...}}}`（`vpp`/`freq` 仪器直读可为 null；其余本机波形计算）
 （**不含 wave**）。未连接时也能用 `lab_power_set` 预置 `vset/iset`。
 
 **`lab_status`**
@@ -261,7 +261,7 @@ busy, buffered, recordings[], pending[], alerts[]`。devices 里：电源 `chann
 | `vdiv, off` | 该通道 V/div 与偏置（`off` 是屏幕中心电压） |
 | `tdiv, tpos, trig, srate` | 时基 s/div、水平延迟 s（触发点到屏幕中心）、触发电平 V、仪器 ADC 采样率 Sa/s |
 | `run` | 是否 RUN |
-| `vpp, vavg, freq` | 本帧 Vpp / Vavg（由本帧波形算或仪器测量） / 频率（仪器测量槽位） |
+| `vpp, vavg, freq` | 通道当前测量：`vpp`、`freq` 仪器测量槽位值（测不出 0.0），`vavg` 本机按本帧波形求均值 |
 
 - RUN 中约 62 500 点 / 31 MSa/s；停采（`stop` 或 `single` 触发完成）后为原始记录最多 100 000 点 / 50 MSa/s。
 - 抓取与界面采集线程互斥（同一 USB 链路），期间界面帧率略降属正常；**不需要**界面停在示波器页。

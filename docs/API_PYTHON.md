@@ -161,9 +161,9 @@ import recording
 | `driver` | 驱动实例 \| `None` | 未连接为 `None`；驱动见 `instruments.py`（IT6302 / IT8511APlus… / DSOX1102G / Sim*） |
 | `io` | `RLock` | 设备 I/O 串行锁（见 §1） |
 | `meta` | dict | `{connected, sim, port, baud, idn, error}` |
-| `channels` | 按角色 | 电源：`{1..3: {vset, iset, on, v, i, p}}`；示波器：`{1..2: {vpp, vavg, freq, on}}`；负载：`None` |
+| `channels` | 按角色 | 电源：`{1..3: {vset, iset, on, v, i, p}}`；示波器：`{1..2: {vpp, freq, vavg, vrms, vmax, vmin, on}}`（`vpp`/`freq` 仪器直读、测不出为 `None`；其余本机按当前帧波形算）；负载：`None` |
 | `range` | dict \| None | 负载量程 `{max_v, max_i, max_p, max_r}` |
-| `state` | dict \| None | 电源 `None`；负载 `{mode, level, on, v, i, p}`；示波器 `{run, wave{1|2: {y,x0,dx}}, wave_view{ch1,ch2}, fps, scales{tdiv,tpos,trig,srate,ch}, rot, meas_t, frame, frame_ms, frame_gap, watch_t}` |
+| `state` | dict \| None | 电源 `None`；负载 `{mode, level, on, v, i, p}`；示波器 `{run, wave{1|2: {y,x0,dx}}, wave_view{ch1,ch2}, fps, scales{...}, rot, meas_t, frame, frame_ms, frame_gap, watch_t}`。`scales` 含 `tdiv/tpos/trig/srate/trig_sweep/acq_running/trig_status/overload/tmode/tref/trig_mode/trig_src/trig_slope/trig_holdoff/trig_nrej/trig_hf/acq_type/acq_mode/acq_points/ch{1,2:{vdiv,off,on,coupling,probe,bw,invert,imp}}`（动态项每帧读，静态项 1 s 刷新） |
 | `pending` | dict | 电源未连接时的预置 `{ch: {v, i}}` |
 
 方法：
@@ -226,7 +226,7 @@ MODELS = {
 - 驱动方法（自动化直接调用驱动时用）：
   - 电源：`measure(ch)->(v,i)`、`set_voltage(ch,v)`、`set_current(ch,i)`、`set_output(ch,on)`、`query_setpoints(ch)->(v,i)`、`raw_query(cmd)`、`local()`、`close()`、`idn`；类属性 `MAX_V`（dict）、`MAX_I`、`MAX_P`。
   - 负载：`measure()->(v,i,p)`、`set_mode(mode)`、`set_level(mode, value)`、`set_input(on)`、`raw_query`、`local`、`close`、`idn`。
-  - 示波器：`run()`、`stop()`、`single()`、`autoscale()`、`set_channel(ch, on)`、`scales()->dict`、`waveform(ch)->{y,x0,dx}`（全量原始点）、`measurements()->{1:{vpp,freq},2:{...}}`、`measure(ch)`、`raw_query`、`close`、`idn`、`running`（bool）。
+  - 示波器：`run()`、`stop()`、`single()`、`autoscale()`、`set_channel(ch, on)`、`scales()->dict`（档位+触发/采集/通道设置；动态项每帧读，静态项 `STATIC_TTL=1s` 刷新）、`waveform(ch)->{y,x0,dx}`（全量原始点）、`measurements()->{1:{vpp,freq},2:{...}}`（测不出为 `None`）、`measure(ch)`、`raw_query`、`close`、`idn`、`running`（bool；采集线程按仪器 Operation Status 的 Run 位同步）。
 - 模拟器：`SimPower` / `SimLoad` / `SimScope`（见 `MODELS[*]["sim"]`），自动化联调/回归不用接硬件。
 - **优先用 `Bench` 方法而不是直接调驱动**：`Bench` 负责加锁、写入 `state`/`channels`、日志与安全保护。
 

@@ -61,6 +61,8 @@ MODELS["load"]["IT8512"] = {
   电压 = `(原始字节 - yreference) * yincrement + yorigin` (**漏掉 yreference 会整体偏移**)。
 - REQUEST_DEV_DEP_MSG_IN 的 TransferSize 用 64KB; 请求 1MB 会被设备当作 0 长度空响应。
 - 降采样必须按桶取 min/max 包络, 简单抽点会让高频噪声产生混叠假象。
+- 设置读取: `DSOX1102G.scales()` 每帧读动态项 (时基/水平延迟/触发电平/扫描/通道 V/div·偏置·开关/Operation Status Register → `acq_running` 与 `trig_status` wait|run|stop), 静态项 (耦合/探头/带宽/反相/阻抗/触发类型·源·斜率/采集类型/记录长度/参考点) 按 `STATIC_TTL=1s` 刷新, 合计约 15ms/帧 + 30ms/s, 不拖帧率; `Bench` 在 `payload()` 里把 `scales` 展开到 `scope` 发给前端/接口。
+- 测量值来源: `vpp`/`freq` 仪器自动测量槽位 (`:MEASure:RESults?`, 4 槽位 = CH1/CH2 的 Pk-Pk + Frequency; 测不出 `9.9E+37` → None); `vavg/vrms/vmax/vmin` 由 `Bench._scope_local_stats()` 按当前帧波形计算 (与界面曲线同源, 8 位量化)。`run` 状态以仪器 Run 位为准, 前面板操作与单次触发完成都能同步。
 
 ## 升级路径 (v0.0.8 起)
 

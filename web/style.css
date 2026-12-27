@@ -1196,9 +1196,14 @@ button.tiny { flex: 0 0 auto; white-space: nowrap; }
 /* ============================================================
    示波器面板
    ============================================================ */
+.scope-side {
+  display: flex; flex-direction: column; gap: 10px;
+  min-height: 0; min-width: 0;
+  margin-top: 12px;
+}
 .scope-meas {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px; margin: 14px 0 12px;
+  gap: 12px; margin: 0;
 }
 .scope-ch {
   display: flex; flex-direction: column; gap: 8px;
@@ -1215,20 +1220,67 @@ button.tiny { flex: 0 0 auto; white-space: nowrap; }
   display: flex; align-items: center; gap: 7px;
   font-size: 12px; font-weight: 600; letter-spacing: .04em; color: var(--text-2);
 }
+/* 通道设置摘要: V/div · 偏置 · 耦合 · 探头 · 带宽 · 阻抗 (仪器直读) */
+.scope-ch-set {
+  font-family: var(--mono); font-size: 10.5px; line-height: 1.45;
+  color: var(--dim-2); word-break: break-word;
+}
 .scope-ch-name i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
 /* 通道色与示波器面板一致: CH1 黄 / CH2 绿 */
 .scope-ch-name i[data-ch="1"] { background: #ffd60a; }
 .scope-ch-name i[data-ch="2"] { background: #3ddc5b; }
 html.light .scope-ch-name i[data-ch="1"] { background: #a88000; }
 html.light .scope-ch-name i[data-ch="2"] { background: #127a3a; }
-.scope-ch-vals { display: flex; gap: 20px; align-items: baseline; }
-.scope-ch-vals > span { display: flex; flex-direction: column; gap: 2px; }
+.scope-ch-vals {
+  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px 12px; align-items: start;
+}
+.scope-ch-vals > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .scope-ch-vals b {
-  font-family: var(--mono); font-size: 16px; font-weight: 600; color: var(--text-hi);
+  font-family: var(--mono); font-size: 13px; font-weight: 600; color: var(--text-hi);
+  white-space: nowrap;
 }
 .scope-ch-vals em {
-  font-style: normal; font-size: 10px; letter-spacing: .06em; color: var(--dim-2);
+  font-style: normal; font-size: 10px; letter-spacing: .04em; color: var(--dim-2);
+  display: flex; align-items: center; gap: 4px; white-space: nowrap;
 }
+/* 读数来源小标: 仪器直读 / 本机计算 */
+.scope-ch-vals em i.src {
+  font-style: normal; font-size: 9px; line-height: 1.5; padding: 0 3px;
+  border-radius: 4px; border: 1px solid var(--line); color: var(--dim-2);
+}
+.scope-ch-vals em i.src.ins { color: var(--acc-text, #6fc3ff); border-color: var(--acc-line, #2a4a66); }
+
+/* 仪器设置区: 水平(时基) / 触发 / 采集 —— 全部读自仪器 */
+.scope-cfg {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;
+  min-width: 0;
+}
+.cfg-grp {
+  min-width: 0; padding: 8px 11px 9px;
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px;
+}
+.cfg-h {
+  font-size: 10.5px; font-weight: 600; letter-spacing: .06em;
+  color: var(--dim-2); margin-bottom: 5px;
+}
+.cfg-list {
+  display: flex; flex-wrap: wrap; gap: 4px 14px;
+  font-family: var(--mono); font-size: 11.5px; line-height: 1.45;
+}
+.cfg-i { display: inline-flex; align-items: baseline; gap: 5px; white-space: nowrap; }
+.cfg-i em { font-style: normal; font-size: 10.5px; color: var(--dim-2); }
+.cfg-i b { font-weight: 600; color: var(--text-2); }
+.cfg-i b.cfg-tstat.wait { color: var(--acc-text, #6fc3ff); }
+
+/* 底部说明折叠: 平时只占一行, 点开才显示长说明, 把纵向空间留给波形 */
+.hint-fold { margin: 8px 0 0; }
+.hint-fold > summary {
+  cursor: pointer; user-select: none; display: inline-block;
+  font-size: 11.5px; color: var(--dim-2); padding: 1px 0;
+}
+.hint-fold > summary:hover { color: var(--text-2); }
+.hint-fold .hint { margin: 4px 0 0; }
 /* 可用区域: 占满头部/读数卡/底栏/说明之后的剩余空间; 里面居中放 5:3 的屏幕外框 */
 .scope-stage {
   flex: 1 1 0;
@@ -1270,26 +1322,30 @@ html.light .scope-ch-name i[data-ch="2"] { background: #127a3a; }
 @media (min-width: 1500px) {
   .scope-panel {
     display: grid;
-    grid-template-columns: 280px minmax(0, 1fr);
+    grid-template-columns: 322px minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr) auto auto;
     grid-template-areas:
       "head head"
-      "meas wave"
+      "side wave"
       "foot foot"
       "hint hint";
     column-gap: 14px;
     padding-bottom: 8px;      /* 抵消 hint 底边, 避免出现几像素的竖向滚动条 */
   }
   .scope-panel > .view-head { grid-area: head; }
-  .scope-panel > .scope-meas {
-    grid-area: meas; grid-template-columns: 1fr;
-    margin: 0; align-self: start; align-content: start;
+  /* 左列: 通道读数卡 + 设置区; 内容比可用高度高时在列内滚动, 不挤压波形区 */
+  .scope-panel > .scope-side {
+    grid-area: side; margin-top: 0; align-self: stretch;
+    overflow-y: auto; min-height: 0;
   }
+  .scope-side .scope-meas { grid-template-columns: 1fr; }
+  .scope-side .scope-cfg { grid-template-columns: 1fr; }
+  .scope-side .scope-ch-vals { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px 8px; }
+  .scope-side .scope-ch-vals b { font-size: 13px; }
+  .scope-side .scope-ch-set { font-size: 10px; }
   .scope-panel > .scope-stage { grid-area: wave; }
   .scope-panel > .scope-foot { grid-area: foot; }
-  .scope-panel > .hint { grid-area: hint; }
-  .scope-panel .scope-ch-vals { flex-wrap: wrap; gap: 8px 14px; }
-  .scope-panel .scope-ch-vals b { font-size: 15px; }
+  .scope-panel > .hint-fold { grid-area: hint; }
 }
 .scope-empty {
   position: absolute; inset: 0; display: flex; align-items: center;

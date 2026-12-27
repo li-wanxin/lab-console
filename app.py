@@ -17,6 +17,7 @@ import argparse
 import csv
 import io
 import json
+import math
 import os
 import sys
 import threading
@@ -112,7 +113,10 @@ class Dev:
             self.state = None
         elif role == "scope":
             # 示波器: 每通道一组测量读数 + 运行状态 + 最近一帧波形
-            self.channels = {n: {"vpp": 0.0, "vavg": 0.0, "freq": 0.0, "on": n == 1}
+            # vpp / freq 来自仪器自动测量槽位 (:MEASure:RESults? 直读, 测不出时 None);
+            # vavg / vrms / vmax / vmin 由本机按当前帧波形计算
+            self.channels = {n: {"vpp": None, "vavg": 0.0, "vrms": 0.0, "vmax": 0.0,
+                                 "vmin": 0.0, "freq": None, "on": n == 1}
                              for n in (1, 2)}
             self.range = None
             self.state = {"run": True, "wave": {}, "wave_view": {}, "fps": 0.0, "scales": {},
@@ -132,6 +136,20 @@ class Dev:
             d["run"] = self.state.get("run", True)
             d["wave"] = dict(self.state.get("wave_view") or {})
             sc = self.state.get("scales") or {}
+            chsc = sc.get("ch") or {}
+
+            def _chcfg(n: int) -> dict:
+                c = chsc.get(n) or chsc.get(str(n)) or {}
+                return {
+                    "vdiv": float(c.get("vdiv") or 0.0),
+                    "off": float(c.get("off") or 0.0),
+                    "coupling": str(c.get("coupling") or ""),
+                    "probe": float(c.get("probe") or 0.0),
+                    "bw": float(c.get("bw") or 0.0),
+                    "invert": bool(c.get("invert")),
+                    "imp": str(c.get("imp") or ""),
+                }
+
             d["scope"] = {
                 "tdiv": sc.get("tdiv", 0.0),
                 "tpos": sc.get("tpos", 0.0),
@@ -140,6 +158,22 @@ class Dev:
                 "fps": round(float(self.state.get("fps", 0.0)), 1),
                 "frame": int(self.state.get("frame") or 0),
                 "frame_ms": self.state.get("frame_ms", 0),
+                # ---- 仪器设置 (全部来自 SCPI 查询: 时基 / 触发 / 采集 / 通道) ----
+                "tmode": str(sc.get("tmode") or ""),
+                "tref": str(sc.get("tref") or ""),
+                "trig_mode": str(sc.get("trig_mode") or ""),
+                "trig_src": str(sc.get("trig_src") or ""),
+                "trig_slope": str(sc.get("trig_slope") or ""),
+                "trig_sweep": str(sc.get("trig_sweep") or ""),
+                "trig_status": str(sc.get("trig_status") or ""),
+                "trig_holdoff": float(sc.get("trig_holdoff") or 0.0),
+                "trig_nrej": bool(sc.get("trig_nrej")),
+                "trig_hf": bool(sc.get("trig_hf")),
+                "acq_type": str(sc.get("acq_type") or ""),
+                "acq_mode": str(sc.get("acq_mode") or ""),
+                "acq_points": int(sc.get("acq_points") or 0),
+                "overload": bool(sc.get("overload")),
+                "ch": {"1": _chcfg(1), "2": _chcfg(2)},
             }
         else:
             d["range"] = self.range
@@ -192,7 +226,8 @@ class Dev:
             return {f"ch{n}": [self.channels[n]["v"], self.channels[n]["i"], self.channels[n]["p"]]
                     for n in (1, 2, 3)}
         if self.role == "scope":
-            return {"scope": {f"ch{n}": [self.channels[n]["vpp"], self.channels[n]["freq"]]
+            return {"scope": {f"ch{n}": [self.channels[n]["vpp"] or 0.0,
+                                          self.channels[n]["freq"] or 0.0]
                               for n in (1, 2)}}
         return {"load": [self.state["v"], self.state["i"], self.state["p"]],
                 "lset": [self.state["mode"], self.state["level"]]}
@@ -394,8 +429,11 @@ class Bench:
                 ch.update({"v": 0.0, "i": 0.0, "p": 0.0, "on": False})
         elif dev.role == "scope":
             for ch in dev.channels.values():
-                ch.update({"vpp": 0.0, "vavg": 0.0, "freq": 0.0})
+                ch.update({"vpp": None, "vavg": 0.0, "vrms": 0.0, "vmax": 0.0,
+                           "vmin": 0.0, "freq": None})
             dev.state["wave"] = {}
+            dev.state["wave_view"] = {}
+            dev.state["scales"] = {}
         else:
             dev.state.update({"v": 0.0, "i": 0.0, "p": 0.0, "on": False})
         if not keep_log:
@@ -947,6 +985,10 @@ class Bench:
         t0 = time.perf_counter()
         with dev.io:
             sc = drv.scales()                 # 1–2ms/项, 每帧都取, 前面板改档立刻跟上
+            # 运行状态以仪器为准 (Operation Status 的 Run 位): 前面板按 RUN/STOP、
+            # 单次触发完成都能同步 —— 单次触发完成 → running=False → 自动切原始记录的高清包络
+            if "acq_running" in sc:
+                drv.running = bool(sc["acq_running"])
             # 通道开关以仪器为准 (前面板按了也能同步过来)
             onmap = sc.get("ch") or {}
             for c in (1, 2):
@@ -980,17 +1022,21 @@ class Bench:
                 if not dev.channels[c].get("on"):
                     wave.pop(c, None)
                     continue
+                if not meas:                 # 非测量帧 (每 1.2s 才读一次): 保留上次的仪器直读值
+                    continue
                 m = meas.get(c) or meas.get(str(c)) or {}
                 if "vpp" in m:
                     dev.channels[c]["vpp"] = m["vpp"]
                 if "freq" in m:
                     dev.channels[c]["freq"] = m["freq"]
-            # Vavg 用本帧数据求均值: 只有 4 个测量槽位, 且这样与画出的曲线一致
-            ys = w.get("y") or []
-            if ys:
-                dev.channels[ch]["vavg"] = sum(ys) / len(ys)
-                if "vpp" not in (meas.get(ch) or {}):
-                    dev.channels[ch]["vpp"] = max(ys) - min(ys)
+            # 本机按当前帧波形算的统计量 (Vavg / Vrms / Vmax / Vmin), 与画出的曲线同源
+            st = self._scope_local_stats(w.get("y") or [])
+            if st:
+                dev.channels[ch].update(st)
+                mc = (meas.get(ch) or meas.get(str(ch)) or {}) if meas else None
+                # 仪器测不出该项 (None) 或还没拿到测量结果时, 用本机峰峰值兜底
+                if dev.channels[ch].get("vpp") is None or (mc is not None and "vpp" not in mc):
+                    dev.channels[ch]["vpp"] = st["vmax"] - st["vmin"]
             dev.state["scales"] = sc
             view = dev.state.setdefault("wave_view", {})
             for c in (1, 2):
@@ -1063,6 +1109,25 @@ class Bench:
         with self.lock:
             dev.state["run"] = bool(getattr(drv, "running", True))
             return self.snapshot()
+
+    @staticmethod
+    def _scope_local_stats(ys: list) -> dict:
+        """本机按当前帧波形计算的统计量 (与界面画出的曲线同源)。
+
+        仪器同时只有 4 个自动测量槽位 (已被 CH1/CH2 的 Pk-Pk 与 频率 占满), 所以
+        Vavg / Vrms / Vmax / Vmin 由本机对回读波形直接算; 波形是 8 位量化值, 精度受
+        垂直量化限制 (约量程的 1/256), 作补充显示; Pk-Pk / 频率 仍以仪器测量为准。
+        """
+        vals = [float(v) for v in (ys or []) if isinstance(v, (int, float)) and v == v]
+        if not vals:
+            return {}
+        n = len(vals)
+        return {
+            "vavg": sum(vals) / n,
+            "vrms": math.sqrt(sum(v * v for v in vals) / n),
+            "vmax": max(vals),
+            "vmin": min(vals),
+        }
 
     @staticmethod
     def _envelope(ys: list[float], max_points: int) -> tuple[list[float], int]:
@@ -1174,16 +1239,16 @@ class Bench:
             for c in enabled:
                 w = frames[c]
                 wave[c] = w
-                ys = w.get("y") or []
                 m = meas.get(c) or meas.get(str(c)) or {}
                 if "vpp" in m:
                     dev.channels[c]["vpp"] = m["vpp"]
                 if "freq" in m:
                     dev.channels[c]["freq"] = m["freq"]
-                if ys:
-                    dev.channels[c]["vavg"] = sum(ys) / len(ys)
+                st = self._scope_local_stats(w.get("y") or [])
+                if st:
+                    dev.channels[c].update(st)
                     if "vpp" not in m:
-                        dev.channels[c]["vpp"] = max(ys) - min(ys)
+                        dev.channels[c]["vpp"] = st["vmax"] - st["vmin"]
             for c in (1, 2):
                 if not dev.channels[c].get("on"):
                     wave.pop(c, None)
@@ -1263,12 +1328,12 @@ class Bench:
                         dev.channels[c]["vpp"] = m["vpp"]
                     if "freq" in m:
                         dev.channels[c]["freq"] = m["freq"]
-                ys = w.get("y") or []
-                if ys:
-                    dev.channels[ch]["vavg"] = sum(ys) / len(ys)
-                    m = meas.get(ch) or meas.get(str(ch)) or {}
+                st = self._scope_local_stats(w.get("y") or [])
+                m = meas.get(ch) or meas.get(str(ch)) or {}
+                if st:
+                    dev.channels[ch].update(st)
                     if "vpp" not in m:
-                        dev.channels[ch]["vpp"] = max(ys) - min(ys)
+                        dev.channels[ch]["vpp"] = st["vmax"] - st["vmin"]
                 dev.state["run"] = bool(getattr(drv, "running", True))
                 built = dev._build_wave_view(ch)
                 if built:

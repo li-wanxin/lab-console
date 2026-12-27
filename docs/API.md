@@ -172,7 +172,20 @@ python app.py --port 8765 --no-browser
   - `vset` / `iset`：设定值（V/A）；`on`：输出是否开启；`v/i/p`：实测值（0.8 s 刷新）。
   - 未连接时也能通过 `/api/power/set` 预置 `vset/iset`（连接后写入仪器）。
 - **load**：`mode`（CC/CV/CR/CW）、`level`（设定值）、`on`（输入）、`v/i/p`（实测）、`range{max_v,max_i,max_p,max_r}`。
-- **scope**：`channels` 为 `{"1": {vpp, vavg, freq, on}, "2": …}`；`run`（是否 RUN）；`scope{tdiv, tpos, trig, srate, fps, frame, frame_ms}`。**不含 `wave`** —— 波形用 `/api/scope/wave` 取。
+- **scope**：
+  - `channels` 为 `{"1": {vpp, freq, vavg, vrms, vmax, vmin, on}, "2": …}`：
+    `vpp` 与 `freq` 来自仪器自动测量槽位（`:MEASure:RESults?` 直读；4 个槽位 = CH1/CH2 的 Pk-Pk + Frequency；仪器测不出时为 `null`），
+    `vavg / vrms / vmax / vmin` 由本机按当前帧回读波形（8 位量化）计算。
+  - `run`：是否 RUN —— 以仪器 Operation Status 的 Run 位为准（前面板 STOP/RUN、单次触发完成都会同步）。
+  - `scope`：`{tdiv, tpos, trig, srate, fps, frame, frame_ms, ...}` + 全部设置项（均由 SCPI 查询从仪器直读）：
+    - 时基：`tmode`（`MAIN`…）、`tref`（`CENT` / `LEFT` / `RIGHT`）
+    - 触发：`trig_mode`（`EDGE`…）、`trig_src`（`CHAN1` / `CHAN2` / `EXT` / `LINE`）、`trig_slope`（`POS` / `NEG` / `EITH`）、
+      `trig_sweep`（`AUTO` / `NORM` / `SING`）、`trig_status`（`run` 运行中 / `wait` 等待触发 / `stop` 已停止）、
+      `trig_holdoff`（s）、`trig_nrej`、`trig_hf`
+    - 采集：`acq_type`（`NORM` / `AVER` / `PEAK` / `HRES`）、`acq_mode`（`RTIM` 实时 / `SEGM` 分段）、
+      `acq_points`（记录长度，如 1000000）、`overload`（50 Ω 输入过载标志）
+    - 通道：`ch{"1": {vdiv, off, coupling, probe, bw, invert, imp}, "2": …}`（V/div、偏置 V、耦合、探头衰减、带宽 Hz、反相、输入阻抗 `ONEM`/`FIFT`）
+  - **不含 `wave`** —— 波形用 `/api/scope/wave` 取。
 
 > `watch` 只在 2.5 s 内有效：轮询循环要一直带上，示波器才会持续采集；否则后台停止读示波器（避免打断仪器屏幕）。
 
@@ -213,7 +226,7 @@ python app.py --port 8765 --no-browser
 | `vdiv, off` | 该通道垂直档位（V/div）与偏置（V）—— 与示波器面板一致（`off` 是屏幕中心电压） |
 | `tdiv, tpos, trig, srate` | 时基（s/div）、水平延迟（s，触发点到屏幕中心的偏移，对应 `:TIMebase:POSition?`）、触发电平（V）、仪器 ADC 采样率（Sa/s） |
 | `run` | 示波器是否在 RUN |
-| `vpp, vavg, freq` | 本帧测量（Vpp/Vavg 由本帧波形计算或仪器测量值；freq 来自仪器测量槽位） |
+| `vpp, vavg, freq` | 通道当前测量：`vpp`、`freq` 为仪器自动测量槽位值（测不出为 0.0），`vavg` 为本机按当前帧波形求均值 |
 
 示例（截断）：
 
@@ -235,6 +248,8 @@ python app.py --port 8765 --no-browser
 - 停采（`action=stop` 或 `single` 完成后）取到的是原始记录（10 万点；点间隔 = 10×tdiv / 10 万，例如 200µs/div → 20 ns/点 ≈ 50 MSa/s，500µs/div → 50 ns/点 ≈ 20 MSa/s）；
   RUN 中取到测量记录（约 62 500 点，点间隔 = 10×tdiv / 62 500，例如 200µs/div → 32 ns/点 ≈ 31 MSa/s）。
 - `single` 触发采集后，可循环 `GET /api/scope/wave?fresh=1`（或等 `/api/state` 的 `run=false`）再取数。
+  `run` 取自仪器 Operation Status 的 Run 位：单次触发武装期间仍为 `true`，触发完成（armed → stopped）后变 `false`，
+  界面同时自动切到原始记录的高清包络（2400 桶）。
 
 #### 高清单次抓取：`POST /api/scope/capture`（新增）
 

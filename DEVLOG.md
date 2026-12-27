@@ -567,3 +567,36 @@ capture 压缩/全量/已停不改状态/运行中恢复 RUN。
 STOP 100000 点 dx0=50ns（4762 点×1.05µs=5.0001ms）；capture 100000 点 -1.0…4.0ms；
 界面横轴标签 -1.0ms…4.0ms、▼ 在 0s（左起第 2 格）、波形铺满整屏、底栏显示「时基 500µs/div · 水平延迟 +1.5ms」。
 三套回归（test_scope_hi / test_api_automation / test_mcp）全过。
+
+## 示波器：设置一览 + 测量值来源标注 + 本机统计量 (2026-12-27，未发版)
+
+**需求**: 用户确认「时间轴错位/包络 2 倍拉宽」修复有效后要求：① 界面上把仪器设置都列出来
+(触发、通道横纵轴等)；② 左侧读数区再多一些测量值 (峰峰值、频率等)，并说明是从仪器读的还是本机采样分析。
+
+**结论/实现**:
+- 驱动 `DSOX1102G.scales()` 扩展（真机实测每条 1–2ms）:
+  - 每帧读动态项: 时基/水平延迟/触发电平/触发扫描 `:TRIGger:SWEep?`、通道 V/div·偏置·开关、
+    `:OPERegister:CONDition?`（bit3=Run → `acq_running`、bit5=Wait Trig、bit11=50Ω 过载）→ `trig_status` wait|run|stop。
+  - 静态项每 `STATIC_TTL=1.0s` 刷新 (`_read_static_settings`): `:TIMebase:MODE?/REFerence?`、
+    `:TRIGger:MODE?`、`:TRIGger:EDGE:SOURce?/SLOPe?`、`:TRIGger:HOLDoff?/NREJect?/HFReject?`、
+    `:ACQuire:TYPE?/MODE?/POINts?`、每通道 `:COUPling?/PROBe?/BANDwidth?/INVert?/IMPedance?`。
+    （每帧全读会多 ~30ms 拉低帧率；实测 500µs/div RUN 仍 4.0–4.5 帧/秒）
+  - `measurements()` 测不出(`9.9E+37`) 改为 `None` 不再写 0；`SimScope.scales()` 对齐全部字段。
+- app.py: `channels[ch]` = `{vpp, freq}`(仪器, 可为 None) + `{vavg, vrms, vmax, vmin}`(本机按当前帧波形,
+  `Bench._scope_local_stats`)。修 bug：非测量帧 (每 1.2s 才读 `:MEASure:RESults?`) 时
+  `"vpp" not in meas` 会把仪器直读的 Pk-Pk 覆盖成本机粗算值（CH2 0.6V→0.48V）→ 仅在有测量结果时更新/兜底。
+  采集线程按 `scales()['acq_running']` 同步 `drv.running`（前面板 RUN/STOP、单次触发完成都会同步；
+  单次触发 armed 期间仍 RUN，完成后自动切高清包络）。`payload()` 的 `scope` 增加全部设置字段 + `ch{1,2}`。
+- web/app.js / style.css:
+  - 通道卡：第二行「1.00V/div · 偏置1.00V · DC · 10× · 200MHz · 1MΩ · 反相」设置摘要；
+    读数 6 项（Pk-Pk、频率 标「仪器」；Vrms、Vavg、Vmax、Vmin 标「本机」），3 列 × 2 行。
+  - 新增设置区 `.scope-cfg`（水平(时基)/触发/采集 三组），值中文化 (POS→上升沿, AUTO→自动,
+    wait→等待触发 …；`scopeMapTxt` 大小写无关)，框选提示静态项 ≤1s 延迟。
+  - 宽屏 (≥1500px) 左列 322px 放 通道卡+设置区（列内可滚动），窄屏在波形上方三列横排；
+    底部说明折叠为 `<details class="hint-fold">` 一行（给窄屏腾出 ~60px 给波形）。
+  - HUD 左侧按实测文字宽推进、右侧文本放不下时自动缩短/省略 → 窄画布不再重叠。
+- 文档: docs/API.md / API_PYTHON.md / MCP.md 补 channels 字段语义、scope 设置字段、trig_status、
+  run 状态来自仪器 Run 位；ARCHITECTURE 补设置读取与测量来源；README 加一段。
+- 验证: 真机 DSOX1102G（STOP: 100000 点高清 / RUN: 62500 点，trig_status wait/stop 正确，6 项读数与
+  仪器一致：Pk-Pk 0.44/0.60V、频率 167k/154k；四套回归 test_scope_hi / test_api_automation / test_mcp /
+  test_power_preset 全过）；宽屏/窄屏 RUN 与 STOP 截图检查无重叠/裁切。
