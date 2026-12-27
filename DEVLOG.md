@@ -478,3 +478,26 @@ capture 压缩/全量/已停不改状态/运行中恢复 RUN。
 
 **文档**: docs/API.md（5.3 wave 桶数说明、5.12 stop 行、新增 capture 小节、POST 表）、docs/MCP.md（28 工具、capture 详解、
 工作流）、README（28 个工具）、ARCHITECTURE（示波器高清一行）。
+
+## 示波器面板随窗口放大 (2026-12-27)
+
+**问题**: 窗口最大化后, 外框(通道读数卡/波形容器)铺满宽度, 但波形画面仍卡在原大小 —
+`.scope-screen { max-width: min(100%, calc(56vh * 1.667)) }` 用固定 vh 上限, 宽屏两侧大片留白;
+且 `.tiny-select` 被全局 `select{width:100%}` 撑满, 把头部挤成 3 行(标准/Auto 各占一行), 白白吃掉高度。
+
+**改法**:
+- web/style.css:
+  - `.scope-wave` 改为 `flex: 1 1 0; min-height: 320px`, 占满头部/读数卡/底栏/说明之外的剩余高度;
+    去掉 `.scope-screen` 的 56vh 上限 (实际像素由 JS 定)。
+  - `.tiny-select { width: auto; min-width: 64px }` → 头部恢复单行 (RUN/STOP/高清截图/自适应/档位/Auto)。
+  - 宽屏 (≥1500px) `.scope-panel` 改 CSS grid: 读数卡挪左侧竖排 280px, 波形框占右侧全部, 底部状态条/说明跨整行;
+    网格行 `auto 1fr auto auto`; `padding-bottom:8px` 消掉 5px 竖滚动条。
+- web/app.js:
+  - ensurePanels 给示波器 `.vpanel` 加 `scope-panel` 类。
+  - drawScope: 不再量 `.scope-screen` 自身, 改量 `.scope-wave` 可用区 (clientWidth/Height 减 padding),
+    取最大 5:3 矩形; 同时把该尺寸写到 `.scope-screen` 与 canvas (CSS px + dpr backing)。
+  - paintScope 加缩放因子 `k = clamp(W/980, 1, 1.8)`: 字号/边距/横纵轴刻度偏移/0V 色标/触发三角/线宽/HUD 步距统一乘 k,
+    全屏后字不再显小; 高清截图 (1500×900×2) 也一并受益。
+
+**验证**: pywebview 截图 1880×1000 → 波形 1173×704 (原 5:3 上限约 1000×600), 读数卡在左、主区无滚动条 (main 871/871);
+1584×781 临界宽屏正常; 1264×860 / 1484×761 窄屏仍为上方卡片布局, 头部单行; 截图流程(savePng 桩)与 3000×1800 PNG 重新生成正常。

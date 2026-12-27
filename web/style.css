@@ -1234,11 +1234,16 @@ html.light .scope-ch-name i[data-ch="2"] { background: #127a3a; }
   background: var(--inset); border: 1px solid var(--cell-line);
   border-radius: 12px;
   display: flex; align-items: center; justify-content: center;
+  flex: 1 1 0;                 /* 占满头部/读数卡/底栏/说明之后的剩余高度: 窗口放大时波形框跟着放大 */
+  min-height: 320px;
 }
-/* 真机屏幕比例 800x480 ≈ 5:3 (10 格 x 8 格栅格), 不再拉满容器宽度 */
+/* 真机屏幕比例 800x480 ≈ 5:3 (10 格 x 8 格栅格)。
+   具体像素尺寸由 drawScope() 按 .scope-wave 可用空间取最大 5:3 矩形 (窗口/全屏放大时跟着放大) */
 .scope-screen {
-  position: relative; width: 100%;
-  max-width: min(100%, calc(56vh * 1.667));
+  position: relative;
+  flex: 0 0 auto;
+  width: 100%;
+  max-width: 100%;
   aspect-ratio: 5 / 3;
   margin: 0 auto;
 }
@@ -1249,6 +1254,32 @@ html.light .scope-ch-name i[data-ch="2"] { background: #127a3a; }
   font-family: var(--mono); font-size: 11.5px; color: var(--dim-2);
 }
 .scope-foot .sf-run { color: var(--acc-text, #6fc3ff); }
+
+/* 宽窗口 (最大化/全屏): 读数卡挪到左侧竖排, 波形框占满剩余空间 —— 画面跟着窗口一起放大 */
+@media (min-width: 1500px) {
+  .scope-panel {
+    display: grid;
+    grid-template-columns: 280px minmax(0, 1fr);
+    grid-template-rows: auto 1fr auto auto;
+    grid-template-areas:
+      "head head"
+      "meas wave"
+      "foot foot"
+      "hint hint";
+    column-gap: 14px;
+    padding-bottom: 8px;      /* 抵消 hint 底边, 避免出现几像素的竖向滚动条 */
+  }
+  .scope-panel > .view-head { grid-area: head; }
+  .scope-panel > .scope-meas {
+    grid-area: meas; grid-template-columns: 1fr;
+    margin: 0; align-self: start; align-content: start;
+  }
+  .scope-panel > .scope-wave { grid-area: wave; }
+  .scope-panel > .scope-foot { grid-area: foot; }
+  .scope-panel > .hint { grid-area: hint; }
+  .scope-panel .scope-ch-vals { flex-wrap: wrap; gap: 8px 14px; }
+  .scope-panel .scope-ch-vals b { font-size: 15px; }
+}
 .scope-empty {
   position: absolute; inset: 0; display: flex; align-items: center;
   justify-content: center; color: var(--dim-2); font-size: 13px; pointer-events: none;
@@ -1260,6 +1291,7 @@ html.light .scope-ch-name i[data-ch="2"] { background: #127a3a; }
 /* 示波器刷新档位下拉 */
 .tiny-select {
   height: 26px; padding: 0 6px;
+  width: auto; min-width: 64px;     /* 覆盖全局 select{width:100%}, 不再独自占满一整行 */
   font-family: var(--mono); font-size: 11.5px;
   color: var(--text-2); background: var(--panel-2);
   border: 1px solid var(--line); border-radius: 7px;

@@ -1127,7 +1127,8 @@ function ensurePanels(st) {
       sec.className = 'view';
       sec.dataset.view = d.id;
       sec.id = 'view-' + d.id;
-      sec.innerHTML = `<div class="panel vpanel">${spec ? spec.html(d) : ''}</div>`;
+      const cls = 'panel vpanel' + (d.role === 'scope' ? ' scope-panel' : '');
+      sec.innerHTML = `<div class="${cls}">${spec ? spec.html(d) : ''}</div>`;
       if (d.role === 'scope') {
         sec.querySelectorAll('[data-sact]').forEach(btn => {
           btn.onclick = () => scopeAction(d.id, btn.dataset.sact);
@@ -1486,20 +1487,32 @@ function drawScope(d) {
   if (!sec) return;
   const cv = $('.scope-canvas', sec);
   if (!cv) return;
-  const wrap = cv.parentElement;
+  const wrap = cv.parentElement;              // .scope-screen
+  const box = wrap.parentElement;             // .scope-wave (可用区域)
   const empty = $('.scope-empty', sec);
   if (empty) empty.style.display = d.connected ? 'none' : '';
 
-  const rect = wrap.getBoundingClientRect();
-  const W = Math.max(360, Math.round(rect.width));
-  const H = Math.max(240, Math.round(rect.height));
+  // 屏幕尺寸 = .scope-wave 可用空间里最大的 5:3 矩形 (和真机屏幕同比例):
+  // 窗口放大/全屏时, 波形框跟着放大; 不再用固定 vh 上限。
+  const csBox = box ? getComputedStyle(box) : null;
+  const padX = csBox ? (parseFloat(csBox.paddingLeft) || 0) + (parseFloat(csBox.paddingRight) || 0) : 0;
+  const padY = csBox ? (parseFloat(csBox.paddingTop) || 0) + (parseFloat(csBox.paddingBottom) || 0) : 0;
+  const availW = box ? Math.floor(box.clientWidth - padX) : 0;
+  const availH = box ? Math.floor(box.clientHeight - padY) : 0;
+  if (availW < 200 || availH < 120) return;   // 视图尚未布局 (隐藏/尺寸为 0)
+  let W = Math.max(360, Math.min(availW, Math.round(availH * 5 / 3)));
+  let H = Math.round(W * 3 / 5);
+  wrap.style.width = W + 'px';
+  wrap.style.height = H + 'px';
+
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) {
-    cv.width = Math.round(W * dpr);
-    cv.height = Math.round(H * dpr);
-    cv.style.width = W + 'px';
-    cv.style.height = H + 'px';
+  const bw = Math.round(W * dpr), bh = Math.round(H * dpr);
+  if (cv.width !== bw || cv.height !== bh) {
+    cv.width = bw;
+    cv.height = bh;
   }
+  cv.style.width = W + 'px';
+  cv.style.height = H + 'px';
   const g = cv.getContext('2d');
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   const sc = d.scope || {};
@@ -1529,7 +1542,10 @@ function paintScope(g, W, H, o) {
 
   // 真实示波器栅格: 横向 10 格 × 纵向 8 格
   const COLS = 10, ROWS = 8;
-  const padL = 58, padR = 58, padT = 22, padB = 24;
+  // 画布越大, 字号/边距/线宽按比例放大 (基准 980px 宽, 上限 1.8 倍), 全屏后不至于字太小
+  const k = Math.max(1, Math.min(1.8, W / 980));
+  const font = `${(11 * k).toFixed(1)}px "JetBrains Mono", Consolas, monospace`;
+  const padL = 58 * k, padR = 58 * k, padT = 22 * k, padB = 24 * k;
   const pw = W - padL - padR;
   const ph = H - padT - padB;
   const cw = pw / COLS, chh = ph / ROWS;
@@ -1571,7 +1587,7 @@ function paintScope(g, W, H, o) {
   const tdiv = sc.tdiv > 0 ? sc.tdiv : 0;
   const chs = [1, 2].filter(ch => wave['ch' + ch] && wave['ch' + ch].y && wave['ch' + ch].y.length > 1);
 
-  g.font = '11px "JetBrains Mono", Consolas, monospace';
+  g.font = font;
   if (!chs.length) {
     if (!o.connected) return;             // 未连接的提示交给 DOM 遮罩, 避免重复
     g.fillStyle = cText;
@@ -1611,7 +1627,7 @@ function paintScope(g, W, H, o) {
     { ch: 2, side: 'right' },
   ];
   // 每格都标 (格高够时), 数值 = 该网格线对应的电压, 与仪器面板的格线一一对应
-  const axStep = chh >= 24 ? 1 : 2;
+  const axStep = chh >= 24 * k ? 1 : 2;
   const zeroMarks = [];
   axes.forEach(ax => {
     const vw = view[ax.ch];
@@ -1621,10 +1637,10 @@ function paintScope(g, W, H, o) {
     g.fillStyle = SCOPE_CH[ax.ch].color;
     g.globalAlpha = 0.85;
     g.textAlign = ax.side === 'left' ? 'right' : 'left';
-    const lx = ax.side === 'left' ? padL - 8 : padL + pw + 8;
+    const lx = ax.side === 'left' ? padL - 8 * k : padL + pw + 8 * k;
     for (let j = 0; j <= ROWS; j += axStep) {
       const v = vw.off + (ROWS / 2 - j) * vdiv;
-      g.fillText(fmtDivV(v), lx, padT + chh * j + 4);
+      g.fillText(fmtDivV(v), lx, padT + chh * j + 4 * k);
     }
     g.globalAlpha = 1;
     // 0V(通道偏置) 位置色标: 画在绘图区内侧, 波形之后补画, 免得被波形盖住
@@ -1636,23 +1652,23 @@ function paintScope(g, W, H, o) {
 
   // ---- 横轴时间刻度 (与仪器一致: 10 格横轴, 中间为触发点 0s) ----
   if (tdiv) {
-    g.font = '11px "JetBrains Mono", Consolas, monospace';
-    const allDiv = cw >= 46;          // 格宽够就每格都标, 否则隔一格标 (但保留 0)
+    g.font = font;
+    const allDiv = cw >= 46 * k;      // 格宽够就每格都标, 否则隔一格标 (但保留 0)
     for (let i = 0; i <= COLS; i++) {
       const isZero = (i === COLS / 2);
       if (!allDiv && i % 2 !== 0 && !isZero) continue;
       const t = (i - COLS / 2) * tdiv;
       g.fillStyle = isZero ? cText : cText2;
       g.textAlign = 'center';
-      g.fillText(isZero ? '0s' : fmtTime(t), padL + cw * i, padT + ph + 16);
+      g.fillText(isZero ? '0s' : fmtTime(t), padL + cw * i, padT + ph + 16 * k);
     }
     // 触发点标记 (仪器顶部的小 T 标记)
     g.fillStyle = cText2;
     g.beginPath();
     const tx = px(0);
-    g.moveTo(tx - 4, padT + 0.5);
-    g.lineTo(tx + 4, padT + 0.5);
-    g.lineTo(tx, padT + 6.5);
+    g.moveTo(tx - 4 * k, padT + 0.5);
+    g.lineTo(tx + 4 * k, padT + 0.5);
+    g.lineTo(tx, padT + 6.5 * k);
     g.closePath();
     g.fill();
   }
@@ -1667,7 +1683,7 @@ function paintScope(g, W, H, o) {
     if (!vw || !(vw.vdiv > 0) || !tdiv) return;
     const ys = vw.y;
     g.strokeStyle = SCOPE_CH[ch].color;
-    g.lineWidth = 1.25;
+    g.lineWidth = 1.25 * Math.min(1.6, k);
     g.lineJoin = 'round';
     g.beginPath();
     for (let i = 0; i < ys.length; i++) {
@@ -1688,8 +1704,8 @@ function paintScope(g, W, H, o) {
         g.save();
         g.strokeStyle = SCOPE_CH[1].color;
         g.globalAlpha = 0.5;
-        g.setLineDash([5, 4]);
-        g.lineWidth = 1;
+        g.setLineDash([5 * k, 4 * k]);
+        g.lineWidth = 1 * Math.min(1.5, k);
         g.beginPath(); g.moveTo(padL, ty); g.lineTo(padL + pw, ty); g.stroke();
         g.restore();
       }
@@ -1704,16 +1720,16 @@ function paintScope(g, W, H, o) {
     g.fillStyle = m.color;
     g.beginPath();
     g.moveTo(ax0, m.zd);
-    g.lineTo(ax0 + dir * 7, m.zd - 4);
-    g.lineTo(ax0 + dir * 7, m.zd + 4);
+    g.lineTo(ax0 + dir * 7 * k, m.zd - 4 * k);
+    g.lineTo(ax0 + dir * 7 * k, m.zd + 4 * k);
     g.closePath();
     g.fill();
   });
 
   // ---- 角落读数 (像真机的 HUD) ----
   g.textAlign = 'left';
-  g.font = '11px "JetBrains Mono", Consolas, monospace';
-  let hx = padL + 2;
+  g.font = font;
+  let hx = padL + 2 * k;
   chs.forEach(ch => {
     const vw = view[ch];
     g.fillStyle = SCOPE_CH[ch].color;
@@ -1725,13 +1741,13 @@ function paintScope(g, W, H, o) {
       const spanDiv = (hi2 - lo2) / vw.vdiv;
       if (isFinite(spanDiv) && spanDiv > 0) tag += ` · ${spanDiv.toFixed(spanDiv < 10 ? 1 : 0)}格`;
     }
-    g.fillText(`${SCOPE_CH[ch].name} ${fmtDivV(vw.vdiv || 0)}/div${tag}`, hx, padT - 7);
-    hx += 168;
+    g.fillText(`${SCOPE_CH[ch].name} ${fmtDivV(vw.vdiv || 0)}/div${tag}`, hx, padT - 7 * k);
+    hx += 168 * k;
   });
   if (o.hudRight) {
     g.fillStyle = cText2;
     g.textAlign = 'right';
-    g.fillText(o.hudRight, padL + pw, padT - 7);
+    g.fillText(o.hudRight, padL + pw, padT - 7 * k);
   }
 
 }
