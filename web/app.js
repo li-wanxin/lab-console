@@ -1424,72 +1424,80 @@ function scopePanelHtml(d) {
         <h2>示波器 <span class="model">${d.model}</span></h2>
         <span class="badge dev-idn">未连接</span>
         <div class="spacer"></div>
-        <button class="tiny" data-sact="run" title="开始采集">RUN</button>
-        <button class="tiny" data-sact="stop" title="停止采集">STOP</button>
-        <button class="tiny ghost" data-sact="shot" title="读取示波器原始记录（最多 10 万点 / 50 MSa/s）并保存高清 PNG（3000×1800）。运行中会短暂停采约 0.3 秒后自动恢复 RUN">高清截图</button>
-        <button class="tiny ghost" data-sact="fit" title="纵轴放大：按本帧幅度铺满屏幕（默认关闭，此时严格按仪器 V/div 与偏置显示，与示波器面板一致）">自适应</button>
-        <select class="tiny-select" data-srate title="回读频率：越高越流畅，但对仪器自身屏幕的干扰越大">
-          <option value="fast">快</option>
-          <option value="mid">标准</option>
-          <option value="slow">慢</option>
-          <option value="pause">暂停</option>
-        </select>
-        <button class="tiny ghost" data-sact="auto" title="自动设置量程与时基">Auto</button>
       </div>
 
-      <div class="scope-side">
-        <div class="scope-meas">
-          ${[1, 2].map(ch => `
-          <button type="button" class="scope-ch" data-sact="ch${ch}" data-ch="${ch}"
-                  title="点击开关 CH${ch} 显示">
-            <span class="scope-ch-name"><i data-ch="${ch}"></i>CH${ch}</span>
-            <span class="scope-ch-set">—</span>
-            <span class="scope-ch-vals">
-              ${meas.map(([k, label, kind]) => `<span><b class="${k}">—</b><em>${label}${srcTag(kind)}</em></span>`).join('')}
-            </span>
-          </button>`).join('')}
-        </div>
-
-        <div class="scope-cfg" title="全部由 SCPI 查询从仪器直读；前面板改动后最多滞后约 1 秒显示">
-          <div class="cfg-grp">
-            <div class="cfg-h">水平（时基）</div>
-            <div class="cfg-list">
-              <span class="cfg-i"><em>时基/div</em><b class="cfg-tdiv">—</b></span>
-              <span class="cfg-i"><em>水平延迟</em><b class="cfg-tpos">—</b></span>
-              <span class="cfg-i"><em>参考点</em><b class="cfg-tref">—</b></span>
-              <span class="cfg-i"><em>时基模式</em><b class="cfg-tmode">—</b></span>
-            </div>
-          </div>
-          <div class="cfg-grp">
-            <div class="cfg-h">触发</div>
-            <div class="cfg-list">
-              <span class="cfg-i"><em>类型</em><b class="cfg-ttype">—</b></span>
-              <span class="cfg-i"><em>源</em><b class="cfg-tsrc">—</b></span>
-              <span class="cfg-i"><em>斜率</em><b class="cfg-tslope">—</b></span>
-              <span class="cfg-i"><em>电平</em><b class="cfg-tlev">—</b></span>
-              <span class="cfg-i"><em>扫描</em><b class="cfg-tsweep">—</b></span>
-              <span class="cfg-i"><em>状态</em><b class="cfg-tstat">—</b></span>
-            </div>
-          </div>
-          <div class="cfg-grp">
-            <div class="cfg-h">采集</div>
-            <div class="cfg-list">
-              <span class="cfg-i"><em>类型</em><b class="cfg-atype">—</b></span>
-              <span class="cfg-i"><em>仪器采样</em><b class="cfg-srate">—</b></span>
-              <span class="cfg-i"><em>记录长度</em><b class="cfg-apts">—</b></span>
-              <span class="cfg-i"><em>存储模式</em><b class="cfg-amode">—</b></span>
-            </div>
-          </div>
-        </div>
+      <div class="scope-chans">
+        ${[1, 2].map(ch => `
+        <button type="button" class="scope-ch" data-sact="ch${ch}" data-ch="${ch}"
+                title="点击开关 CH${ch} 显示">
+          <span class="scope-ch-name"><i data-ch="${ch}"></i>CH${ch}</span>
+          <span class="scope-ch-set">—</span>
+          <span class="scope-ch-vals">
+            ${meas.map(([k, label, kind]) => `<span><b class="${k}">—</b><em>${label}${srcTag(kind)}</em></span>`).join('')}
+          </span>
+        </button>`).join('')}
       </div>
 
-      <div class="scope-stage">
-        <div class="scope-wave">
-          <div class="scope-screen">
-            <canvas class="scope-canvas"></canvas>
+      <div class="scope-main">
+        <div class="scope-stage">
+          <div class="scope-wave">
+            <div class="scope-screen">
+              <canvas class="scope-canvas"></canvas>
+            </div>
+            <div class="scope-empty">未连接 · 左侧选择「USB 直连」后点连接</div>
           </div>
-          <div class="scope-empty">未连接 · 左侧选择「USB 直连」后点连接</div>
         </div>
+
+        <aside class="scope-side">
+          <div class="cfg-grp scope-ctrl">
+            <div class="cfg-h">控制</div>
+            <div class="scope-actions">
+              <button class="tiny" data-sact="run" title="开始采集">RUN</button>
+              <button class="tiny" data-sact="stop" title="停止采集">STOP</button>
+              <button class="tiny ghost" data-sact="shot" title="读取示波器原始记录（最多 10 万点 / 50 MSa/s）并保存高清 PNG（3000×1800）。运行中会短暂停采约 0.3 秒后自动恢复 RUN">高清截图</button>
+              <button class="tiny ghost" data-sact="fit" title="纵轴放大：按本帧幅度铺满屏幕（默认关闭，此时严格按仪器 V/div 与偏置显示，与示波器面板一致）">自适应</button>
+              <button class="tiny ghost" data-sact="auto" title="自动设置量程与时基">Auto</button>
+              <select class="tiny-select" data-srate title="回读频率：越高越流畅，但对仪器自身屏幕的干扰越大">
+                <option value="fast">回读 快</option>
+                <option value="mid">回读 标准</option>
+                <option value="slow">回读 慢</option>
+                <option value="pause">回读 暂停</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="scope-cfg" title="全部由 SCPI 查询从仪器直读；前面板改动后最多滞后约 1 秒显示">
+            <div class="cfg-grp">
+              <div class="cfg-h">水平（时基）</div>
+              <div class="cfg-list">
+                <span class="cfg-i"><em>时基/div</em><b class="cfg-tdiv">—</b></span>
+                <span class="cfg-i"><em>水平延迟</em><b class="cfg-tpos">—</b></span>
+                <span class="cfg-i"><em>参考点</em><b class="cfg-tref">—</b></span>
+                <span class="cfg-i"><em>时基模式</em><b class="cfg-tmode">—</b></span>
+              </div>
+            </div>
+            <div class="cfg-grp">
+              <div class="cfg-h">触发</div>
+              <div class="cfg-list">
+                <span class="cfg-i"><em>类型</em><b class="cfg-ttype">—</b></span>
+                <span class="cfg-i"><em>源</em><b class="cfg-tsrc">—</b></span>
+                <span class="cfg-i"><em>斜率</em><b class="cfg-tslope">—</b></span>
+                <span class="cfg-i"><em>电平</em><b class="cfg-tlev">—</b></span>
+                <span class="cfg-i"><em>扫描</em><b class="cfg-tsweep">—</b></span>
+                <span class="cfg-i"><em>状态</em><b class="cfg-tstat">—</b></span>
+              </div>
+            </div>
+            <div class="cfg-grp">
+              <div class="cfg-h">采集</div>
+              <div class="cfg-list">
+                <span class="cfg-i"><em>类型</em><b class="cfg-atype">—</b></span>
+                <span class="cfg-i"><em>仪器采样</em><b class="cfg-srate">—</b></span>
+                <span class="cfg-i"><em>记录长度</em><b class="cfg-apts">—</b></span>
+                <span class="cfg-i"><em>存储模式</em><b class="cfg-amode">—</b></span>
+              </div>
+            </div>
+          </div>
+        </aside>
       </div>
 
       <div class="scope-foot">

@@ -1196,14 +1196,10 @@ button.tiny { flex: 0 0 auto; white-space: nowrap; }
 /* ============================================================
    示波器面板
    ============================================================ */
-.scope-side {
-  display: flex; flex-direction: column; gap: 10px;
-  min-height: 0; min-width: 0;
-  margin-top: 12px;
-}
-.scope-meas {
+/* 顶行: CH1 / CH2 通道卡水平并排 (通栏) */
+.scope-chans {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px; margin: 0;
+  gap: 10px; min-width: 0;
 }
 .scope-ch {
   display: flex; flex-direction: column; gap: 8px;
@@ -1251,9 +1247,43 @@ html.light .scope-ch-name i[data-ch="2"] { background: #127a3a; }
 }
 .scope-ch-vals em i.src.ins { color: var(--acc-text, #6fc3ff); border-color: var(--acc-line, #2a4a66); }
 
-/* 仪器设置区: 水平(时基) / 触发 / 采集 —— 全部读自仪器 */
+/* 主体: 左侧波形框 + 右侧栏(控制按钮 / 仪器设置) */
+.scope-main {
+  flex: 1 1 0; min-height: 0; min-width: 0;
+  display: flex; gap: 12px;
+  margin-top: 10px;
+}
+.scope-main > .scope-stage { flex: 1 1 0; }
+/* 右列整列可滚动: 内容多时列内滚动, 不挤压左侧波形区 */
+.scope-main > .scope-side {
+  flex: 0 0 304px; width: 304px;
+  display: flex; flex-direction: column; gap: 10px;
+  min-height: 0; min-width: 0;
+  overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-color: var(--line-hi) transparent;
+}
+/* 控制按钮: 两列小格, 高清截图与回读档位占整行 */
+.scope-actions {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;
+}
+.scope-actions > button.tiny {
+  width: 100%; height: 28px; padding: 0 8px;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.scope-actions > [data-sact="shot"],
+.scope-actions > .tiny-select { grid-column: 1 / -1; }
+.scope-actions > .tiny-select { width: 100%; height: 28px; }
+/* 浅色主题下 ghost 按钮(透明底+浅色文字)在右栏显得发灰, 补回可读对比度 */
+html.light .scope-actions > button.tiny.ghost {
+  background: #fff; border-color: #c5d3e0; color: #33475b;
+}
+html.light .scope-actions > button.tiny.ghost:hover:not(:disabled) {
+  background: #eef4fa; border-color: #9fb4c8; color: #12293e;
+}
+
+/* 仪器设置区: 水平(时基) / 触发 / 采集 —— 全部读自仪器, 在右列竖排 */
 .scope-cfg {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;
+  display: grid; grid-template-columns: 1fr; gap: 10px;
   min-width: 0;
 }
 .cfg-grp {
@@ -1318,34 +1348,17 @@ html.light .scope-ch-name i[data-ch="2"] { background: #127a3a; }
 }
 .scope-foot .sf-run { color: var(--acc-text, #6fc3ff); }
 
-/* 宽窗口 (最大化/全屏): 读数卡挪到左侧竖排, 波形框占满剩余空间 —— 画面跟着窗口一起放大 */
-@media (min-width: 1500px) {
-  .scope-panel {
-    display: grid;
-    grid-template-columns: 322px minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr) auto auto;
-    grid-template-areas:
-      "head head"
-      "side wave"
-      "foot foot"
-      "hint hint";
-    column-gap: 14px;
-    padding-bottom: 8px;      /* 抵消 hint 底边, 避免出现几像素的竖向滚动条 */
+/* 窄窗口: 右列收窄, 通道卡读数改 3 列, 保证左侧波形区仍有足够宽度 */
+@media (max-width: 1180px) {
+  .scope-ch-vals { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px 10px; }
+  .scope-main > .scope-side { flex-basis: 252px; width: 252px; }
+}
+@media (max-width: 920px) {
+  .scope-chans { grid-template-columns: 1fr; }
+  .scope-main { flex-direction: column; }
+  .scope-main > .scope-side {
+    flex: 0 0 auto; width: auto; max-height: 44%;
   }
-  .scope-panel > .view-head { grid-area: head; }
-  /* 左列: 通道读数卡 + 设置区; 内容比可用高度高时在列内滚动, 不挤压波形区 */
-  .scope-panel > .scope-side {
-    grid-area: side; margin-top: 0; align-self: stretch;
-    overflow-y: auto; min-height: 0;
-  }
-  .scope-side .scope-meas { grid-template-columns: 1fr; }
-  .scope-side .scope-cfg { grid-template-columns: 1fr; }
-  .scope-side .scope-ch-vals { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px 8px; }
-  .scope-side .scope-ch-vals b { font-size: 13px; }
-  .scope-side .scope-ch-set { font-size: 10px; }
-  .scope-panel > .scope-stage { grid-area: wave; }
-  .scope-panel > .scope-foot { grid-area: foot; }
-  .scope-panel > .hint-fold { grid-area: hint; }
 }
 .scope-empty {
   position: absolute; inset: 0; display: flex; align-items: center;

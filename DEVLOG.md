@@ -600,3 +600,21 @@ STOP 100000 点 dx0=50ns（4762 点×1.05µs=5.0001ms）；capture 100000 点 -1
 - 验证: 真机 DSOX1102G（STOP: 100000 点高清 / RUN: 62500 点，trig_status wait/stop 正确，6 项读数与
   仪器一致：Pk-Pk 0.44/0.60V、频率 167k/154k；四套回归 test_scope_hi / test_api_automation / test_mcp /
   test_power_preset 全过）；宽屏/窄屏 RUN 与 STOP 截图检查无重叠/裁切。
+
+## 示波器页面布局重排：顶行通道卡 / 左波形 / 右控制与设置 (2026-12-27，未发版)
+
+**需求**: 用户给出布局：示波器页最上面一行水平放 CH1 / CH2；下方波形框在左，右侧是按钮和可改配置参数的区域。
+
+**实现** (纯前端 HTML/CSS，接口/驱动无改动):
+- `scopePanelHtml`: 头部只留标题/型号/连接徽标；新增 `.scope-chans`（CH1 | CH2 两张通道卡通栏并排）；
+  新增 `.scope-main` = 左 `.scope-stage`(波形) + 右 `<aside class="scope-side">`；
+  原头部按钮 (RUN/STOP/高清截图/自适应/Auto/回读档位) 与「水平/触发/采集」三组设置全部挪进右列，
+  控制按钮包在 `.cfg-grp.scope-ctrl`（标题「控制」，2 列网格：RUN|STOP / 高清截图占整行 / 自适应|Auto / 回读档位占整行）。
+- `style.css`: 删除旧 `@media (min-width:1500px)` 栅格布局与 `.scope-meas`；改为
+  `.scope-main { flex:1 1 0; display:flex; gap:12px }` + `.scope-side { flex:0 0 304px; overflow-y:auto }`；
+  `.scope-cfg` 三组竖排；`≤1180px` 右列收窄 252px、通道卡读数 3 列；`≤920px` 上下堆叠。
+  顺带修浅色主题下右栏 ghost 按钮（透明底+浅字）发灰 → `html.light .scope-actions button.ghost` 补白底深字。
+- 说明折叠文案、`renderScopePanel`、`drawScope`、事件绑定均按原选择器工作，无需改动。
+
+**验证**: 本地服务 + `tools/shot.py` 截图检查 1600×900 / 1280×800 / 1920×1040 及浅色主题（模拟示波器 RUN 有数据），
+通道卡、波形 5:3 框、右栏按钮与三组设置无重叠/裁切，波形随窗口放大。
