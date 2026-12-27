@@ -501,3 +501,21 @@ capture 压缩/全量/已停不改状态/运行中恢复 RUN。
 
 **验证**: pywebview 截图 1880×1000 → 波形 1173×704 (原 5:3 上限约 1000×600), 读数卡在左、主区无滚动条 (main 871/871);
 1584×781 临界宽屏正常; 1264×860 / 1484×761 窄屏仍为上方卡片布局, 头部单行; 截图流程(savePng 桩)与 3000×1800 PNG 重新生成正常。
+
+## 示波器面板缩放卡死 (2026-12-27)
+
+**现象**: 窗口放大后再缩小/换尺寸，波形画面停在上一次的大尺寸，底部与右侧（CH2 纵轴、
+时间轴、底栏、说明）被裁出窗口；外框铺满但画面比例失控。
+
+**根因**: 宽屏栅格 `.scope-panel` 的行高 `1fr` 只能按内容定高（`.view.active` 是
+`flex: 1 0 auto; min-height: 100%`，容器高度随内容走）。`.scope-wave` 里画布是显式像素尺寸，
+栅格项的自动最小尺寸 = 画布高度 → 行高只增不减；`drawScope` 读到的 `box.clientHeight` 是旧的大尺寸，
+算出的 W/H 又写回画布，锁死在大尺寸 → 溢出被裁。实测 2300x1000、1920x900 必现。
+
+**改法**:
+- web/style.css: 新增 `.view-scope.active { flex: 1 1 0; height: 100%; min-height: 0 }`、
+  `.view-scope .scope-panel { height: 100%; min-height: 0; overflow: hidden }`、
+  `.view-scope .scope-wave { min-height: 0; min-width: 0; overflow: hidden }`；
+  宽屏栅格行改 `minmax(0, 1fr)`。示波器页不再随内容撑高主区，画面尺寸只由当前可用空间决定。
+- web/app.js: ensurePanels 给示波器 section 加 `view-scope` 类；drawScope 尺寸计算加兜底——
+  算出的 W/H 若超出可用区则按高度/宽度重取，极端矮窗口（如 1100x560）也保证落在框内。

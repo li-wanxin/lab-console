@@ -1248,6 +1248,13 @@ html.light .scope-ch-name i[data-ch="2"] { background: #127a3a; }
   margin: 0 auto;
 }
 .scope-canvas { display: block; width: 100%; height: 100%; }
+
+/* 示波器视图固定为主区高度, 不参与主区滚动:
+   否则画布(上一次的像素尺寸)会把栅格行撑开, drawScope 读到的可用高度变成旧值, 布局只涨不缩 —— 
+   窗口从大缩小后画面就卡在大尺寸上, 底部/右侧被裁掉。这里把高度钉死, 画面尺寸只能由当前可用空间决定。 */
+.view-scope.active { flex: 1 1 0; height: 100%; min-height: 0; }
+.view-scope .scope-panel { height: 100%; min-height: 0; overflow: hidden; }
+.view-scope .scope-wave { min-height: 0; min-width: 0; overflow: hidden; }
 .scope-foot {
   display: flex; align-items: center; gap: 18px;
   margin-top: 8px; padding: 0 2px;
@@ -1260,7 +1267,7 @@ html.light .scope-ch-name i[data-ch="2"] { background: #127a3a; }
   .scope-panel {
     display: grid;
     grid-template-columns: 280px minmax(0, 1fr);
-    grid-template-rows: auto 1fr auto auto;
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
     grid-template-areas:
       "head head"
       "meas wave"

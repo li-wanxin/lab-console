@@ -1124,7 +1124,7 @@ function ensurePanels(st) {
     if (!sec) {
       const spec = ROLE_PANELS[d.role];
       sec = document.createElement('section');
-      sec.className = 'view';
+      sec.className = 'view' + (d.role === 'scope' ? ' view-scope' : '');
       sec.dataset.view = d.id;
       sec.id = 'view-' + d.id;
       const cls = 'panel vpanel' + (d.role === 'scope' ? ' scope-panel' : '');
@@ -1500,8 +1500,13 @@ function drawScope(d) {
   const availW = box ? Math.floor(box.clientWidth - padX) : 0;
   const availH = box ? Math.floor(box.clientHeight - padY) : 0;
   if (availW < 200 || availH < 120) return;   // 视图尚未布局 (隐藏/尺寸为 0)
-  let W = Math.max(360, Math.min(availW, Math.round(availH * 5 / 3)));
+  // 始终落在可用区之内 (5:3 优先); 极端矮窗口下宁可按高度定尺寸也不溢出被裁
+  let W = Math.max(240, Math.min(availW, Math.round(availH * 5 / 3)));
   let H = Math.round(W * 3 / 5);
+  if (H > availH || W > availW) {
+    H = Math.max(90, Math.min(availH, Math.round(availW * 3 / 5)));
+    W = Math.min(availW, Math.round(H * 5 / 3));
+  }
   wrap.style.width = W + 'px';
   wrap.style.height = H + 'px';
 
