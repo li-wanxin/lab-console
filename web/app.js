@@ -1133,6 +1133,10 @@ function ensurePanels(st) {
         sec.querySelectorAll('[data-sact]').forEach(btn => {
           btn.onclick = () => scopeAction(d.id, btn.dataset.sact);
         });
+        sec.querySelectorAll('[data-bdg]').forEach(btn => {
+          btn.onclick = () => scopePopToggle(sec, btn.dataset.bdg);
+        });
+        bindScopePopGlobal();
         const sel = $('[data-srate]', sec);
         if (sel) {
           sel.value = S.scopeRate || 'mid';
@@ -1410,6 +1414,74 @@ function scopeChSetText(c) {
   return parts.join(' · ');
 }
 
+/* 通道设置拆分: { vdiv, off, coupling, probe, bw, imp, invert, vd, rest, ... } —— 底部徽章 + 设置弹层用 */
+function scopeChParts(c) {
+  const out = { vdiv: '—', off: '—', coupling: '—', probe: '—', bw: '—', imp: '—', invert: '—', vd: '', rest: '—' };
+  if (!c) return out;
+  if (c.vdiv > 0) out.vdiv = fmtDivV(c.vdiv) + '/div';
+  out.off = fmtDivV(Number(c.off) || 0);
+  const cp = String(c.coupling || '').toUpperCase();
+  if (cp) out.coupling = cp.startsWith('DC') ? 'DC' : (cp.startsWith('AC') ? 'AC' : (cp.startsWith('GND') ? '接地' : cp));
+  if (c.probe > 0) out.probe = (+Number(c.probe).toFixed(2)) + '×';
+  if (c.bw > 0) out.bw = fmtBw(c.bw);
+  const imp = String(c.imp || '').toUpperCase();
+  if (imp) out.imp = imp.startsWith('ONEM') ? '1MΩ' : (imp.startsWith('FIFT') ? '50Ω' : c.imp);
+  out.invert = c.invert ? '开' : '关';
+  const rest = [];
+  if (out.coupling !== '—') rest.push(out.coupling);
+  if (out.probe !== '—') rest.push(out.probe);
+  if (out.bw !== '—') rest.push(out.bw);
+  if (out.imp !== '—') rest.push(out.imp);
+  if (c.invert) rest.push('反相');
+  out.vd = out.vdiv === '—' ? '' : out.vdiv + ' · 偏置 ' + out.off;
+  out.rest = rest.join(' · ') || '—';
+  return out;
+}
+
+/* 底部设置徽章弹层: 点按展开/切换, 点空白/按 Esc/切窗口大小关闭 */
+function scopePopClose(sec) {
+  $$('.scope-pop', sec).forEach(p => { p.hidden = true; });
+  $$('.sc-bdg', sec).forEach(b => b.classList.remove('open'));
+}
+
+function scopePopToggle(sec, key) {
+  const wrap = $('.scope-barbox', sec);
+  if (!wrap) return;
+  const pop = $(`.scope-pop[data-pop="${key}"]`, sec);
+  const bdg = $(`.sc-bdg[data-bdg="${key}"]`, sec);
+  if (!pop || !bdg) return;
+  const wasOpen = !pop.hidden;
+  scopePopClose(sec);
+  if (wasOpen) return;
+  pop.hidden = false;
+  bdg.classList.add('open');
+  // 对齐到对应徽章, 并夹在面板宽度内
+  const bw = wrap.clientWidth, pw = pop.offsetWidth;
+  let left = bdg.offsetLeft + (bdg.offsetWidth - pw) / 2;
+  left = Math.max(0, Math.min(left, Math.max(0, bw - pw)));
+  pop.style.left = Math.round(left) + 'px';
+}
+
+let scopePopBound = false;
+function bindScopePopGlobal() {
+  if (scopePopBound) return;
+  scopePopBound = true;
+  const closeOpen = () => {
+    const open = document.querySelector('.scope-pop:not([hidden])');
+    if (!open) return;
+    const sec = open.closest('.view');
+    if (sec) scopePopClose(sec);
+  };
+  document.addEventListener('mousedown', e => {
+    if (e.target.closest('.scope-pop') || e.target.closest('.sc-bdg')) return;
+    closeOpen();
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closeOpen();
+  });
+  window.addEventListener('resize', closeOpen);
+}
+
 function scopePanelHtml(d) {
   const srcTag = kind => (kind === 'ins'
     ? '<i class="src ins" title="仪器自动测量直读（:MEASure:RESults?，约每 1.2 秒刷新，与示波器面板 MEASURE 区一致）">仪器</i>'
@@ -1419,23 +1491,39 @@ function scopePanelHtml(d) {
     ['vrms', 'Vrms', 'calc'], ['vavg', 'Vavg', 'calc'],
     ['vmax', 'Vmax', 'calc'], ['vmin', 'Vmin', 'calc'],
   ];
+  const chPop = ch => `
+      <div class="scope-pop" data-pop="ch${ch}" hidden>
+        <div class="sp-h"><i data-ch="${ch}"></i>CH${ch} 通道设置<span>SCPI 直读 · 滞后 ≤1 s</span></div>
+        <div class="sp-rows">
+          <span><em>显示</em><b class="pv pv-ch${ch}-on">—</b></span>
+          <span><em>垂直档位</em><b class="pv pv-ch${ch}-vdiv">—</b></span>
+          <span><em>偏置</em><b class="pv pv-ch${ch}-off">—</b></span>
+          <span><em>耦合</em><b class="pv pv-ch${ch}-cp">—</b></span>
+          <span><em>探头</em><b class="pv pv-ch${ch}-probe">—</b></span>
+          <span><em>带宽</em><b class="pv pv-ch${ch}-bw">—</b></span>
+          <span><em>输入阻抗</em><b class="pv pv-ch${ch}-imp">—</b></span>
+          <span><em>反相</em><b class="pv pv-ch${ch}-inv">—</b></span>
+        </div>
+      </div>`;
+
+  /* 方案 A: 顶部快捷键 + 左波形 + 右侧测量结果栏 + 底部设置徽章条(点按弹出该组全部设置) */
   return `
       <div class="view-head">
         <h2>示波器 <span class="model">${d.model}</span></h2>
         <span class="badge dev-idn">未连接</span>
         <div class="spacer"></div>
-      </div>
-
-      <div class="scope-chans">
-        ${[1, 2].map(ch => `
-        <button type="button" class="scope-ch" data-sact="ch${ch}" data-ch="${ch}"
-                title="点击开关 CH${ch} 显示">
-          <span class="scope-ch-name"><i data-ch="${ch}"></i>CH${ch}</span>
-          <span class="scope-ch-set">—</span>
-          <span class="scope-ch-vals">
-            ${meas.map(([k, label, kind]) => `<span><b class="${k}">—</b><em>${label}${srcTag(kind)}</em></span>`).join('')}
-          </span>
-        </button>`).join('')}
+        <button class="tiny" data-sact="run" title="开始采集">RUN</button>
+        <button class="tiny" data-sact="stop" title="停止采集">STOP</button>
+        <button class="tiny ghost" data-sact="single" title="单次触发（Single）：等待一次触发后停止采集">单次</button>
+        <button class="tiny ghost" data-sact="auto" title="自动设置量程与时基">Auto</button>
+        <button class="tiny ghost" data-sact="fit" title="纵轴放大：按本帧幅度铺满屏幕（默认关闭，此时严格按仪器 V/div 与偏置显示，与示波器面板一致）">自适应</button>
+        <button class="tiny ghost" data-sact="shot" title="读取示波器原始记录（最多 10 万点 / 50 MSa/s）并保存高清 PNG（3000×1800）。运行中会短暂停采约 0.3 秒后自动恢复 RUN">高清截图</button>
+        <select class="tiny-select" data-srate title="回读频率：越高越流畅，但对仪器自身屏幕的干扰越大">
+          <option value="fast">回读 快</option>
+          <option value="mid">回读 标准</option>
+          <option value="slow">回读 慢</option>
+          <option value="pause">回读 暂停</option>
+        </select>
       </div>
 
       <div class="scope-main">
@@ -1448,62 +1536,80 @@ function scopePanelHtml(d) {
           </div>
         </div>
 
-        <aside class="scope-side">
-          <div class="cfg-grp scope-ctrl">
-            <div class="cfg-h">控制</div>
-            <div class="scope-actions">
-              <button class="tiny" data-sact="run" title="开始采集">RUN</button>
-              <button class="tiny" data-sact="stop" title="停止采集">STOP</button>
-              <button class="tiny ghost" data-sact="shot" title="读取示波器原始记录（最多 10 万点 / 50 MSa/s）并保存高清 PNG（3000×1800）。运行中会短暂停采约 0.3 秒后自动恢复 RUN">高清截图</button>
-              <button class="tiny ghost" data-sact="fit" title="纵轴放大：按本帧幅度铺满屏幕（默认关闭，此时严格按仪器 V/div 与偏置显示，与示波器面板一致）">自适应</button>
-              <button class="tiny ghost" data-sact="auto" title="自动设置量程与时基">Auto</button>
-              <select class="tiny-select" data-srate title="回读频率：越高越流畅，但对仪器自身屏幕的干扰越大">
-                <option value="fast">回读 快</option>
-                <option value="mid">回读 标准</option>
-                <option value="slow">回读 慢</option>
-                <option value="pause">回读 暂停</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="scope-cfg" title="全部由 SCPI 查询从仪器直读；前面板改动后最多滞后约 1 秒显示">
-            <div class="cfg-grp">
-              <div class="cfg-h">水平（时基）</div>
-              <div class="cfg-list">
-                <span class="cfg-i"><em>时基/div</em><b class="cfg-tdiv">—</b></span>
-                <span class="cfg-i"><em>水平延迟</em><b class="cfg-tpos">—</b></span>
-                <span class="cfg-i"><em>参考点</em><b class="cfg-tref">—</b></span>
-                <span class="cfg-i"><em>时基模式</em><b class="cfg-tmode">—</b></span>
-              </div>
-            </div>
-            <div class="cfg-grp">
-              <div class="cfg-h">触发</div>
-              <div class="cfg-list">
-                <span class="cfg-i"><em>类型</em><b class="cfg-ttype">—</b></span>
-                <span class="cfg-i"><em>源</em><b class="cfg-tsrc">—</b></span>
-                <span class="cfg-i"><em>斜率</em><b class="cfg-tslope">—</b></span>
-                <span class="cfg-i"><em>电平</em><b class="cfg-tlev">—</b></span>
-                <span class="cfg-i"><em>扫描</em><b class="cfg-tsweep">—</b></span>
-                <span class="cfg-i"><em>状态</em><b class="cfg-tstat">—</b></span>
-              </div>
-            </div>
-            <div class="cfg-grp">
-              <div class="cfg-h">采集</div>
-              <div class="cfg-list">
-                <span class="cfg-i"><em>类型</em><b class="cfg-atype">—</b></span>
-                <span class="cfg-i"><em>仪器采样</em><b class="cfg-srate">—</b></span>
-                <span class="cfg-i"><em>记录长度</em><b class="cfg-apts">—</b></span>
-                <span class="cfg-i"><em>存储模式</em><b class="cfg-amode">—</b></span>
-              </div>
-            </div>
-          </div>
+        <aside class="scope-results" aria-label="测量结果">
+          <div class="sr-h"><b>测量结果</b><span>仪器直读 / 本机计算</span></div>
+          ${[1, 2].map(ch => `
+          <button type="button" class="scope-ch" data-sact="ch${ch}" data-ch="${ch}"
+                  title="点击开关 CH${ch} 显示">
+            <span class="scope-rcard-h">
+              <span class="scope-ch-name"><i data-ch="${ch}"></i>CH${ch}</span>
+              <span class="scope-ch-set">—</span>
+            </span>
+            <span class="scope-ch-vals">
+              ${meas.map(([k, label, kind]) => `<span><b class="${k}">—</b><em>${label}${srcTag(kind)}</em></span>`).join('')}
+            </span>
+          </button>`).join('')}
+          <div class="sr-note">仪器槽位 4/4：CH1/CH2 峰峰值、频率<br>其余为本机按当前帧计算</div>
         </aside>
+      </div>
+
+      <div class="scope-barbox">
+        <div class="scope-badges">
+          <button type="button" class="sc-bdg c1" data-bdg="ch1" title="点按查看 CH1 通道全部设置">
+            <u>▾</u><em>CH1</em><b class="scb-ch1-vd">—</b><span class="scb-ch1-rest">—</span>
+          </button>
+          <button type="button" class="sc-bdg c2" data-bdg="ch2" title="点按查看 CH2 通道全部设置">
+            <u>▾</u><em>CH2</em><b class="scb-ch2-vd">—</b><span class="scb-ch2-rest">—</span>
+          </button>
+          <button type="button" class="sc-bdg" data-bdg="h" title="点按查看水平（时基）全部设置">
+            <u>▾</u><em>时基</em><b class="scb-tdiv">—</b><span class="scb-tdiv2">—</span>
+          </button>
+          <button type="button" class="sc-bdg" data-bdg="t" title="点按查看触发全部设置">
+            <u>▾</u><em>触发</em><b class="scb-trig">—</b><span class="scb-trig2">—</span>
+          </button>
+          <button type="button" class="sc-bdg" data-bdg="a" title="点按查看采集全部设置">
+            <u>▾</u><em>采集</em><b class="scb-acq">—</b><span class="scb-acq2">—</span>
+          </button>
+        </div>
+
+        ${chPop(1)}
+        ${chPop(2)}
+
+        <div class="scope-pop" data-pop="h" hidden>
+          <div class="sp-h">水平（时基）<span>SCPI 直读 · 滞后 ≤1 s</span></div>
+          <div class="sp-rows">
+            <span><em>时基/div</em><b class="cfg-tdiv">—</b></span>
+            <span><em>水平延迟</em><b class="cfg-tpos">—</b></span>
+            <span><em>参考点</em><b class="cfg-tref">—</b></span>
+            <span><em>时基模式</em><b class="cfg-tmode">—</b></span>
+          </div>
+        </div>
+
+        <div class="scope-pop" data-pop="t" hidden>
+          <div class="sp-h">触发<span>SCPI 直读 · 滞后 ≤1 s</span></div>
+          <div class="sp-rows">
+            <span><em>类型</em><b class="cfg-ttype">—</b></span>
+            <span><em>源</em><b class="cfg-tsrc">—</b></span>
+            <span><em>斜率</em><b class="cfg-tslope">—</b></span>
+            <span><em>电平</em><b class="cfg-tlev">—</b></span>
+            <span><em>扫描</em><b class="cfg-tsweep">—</b></span>
+            <span><em>状态</em><b class="cfg-tstat">—</b></span>
+          </div>
+        </div>
+
+        <div class="scope-pop" data-pop="a" hidden>
+          <div class="sp-h">采集<span>SCPI 直读 · 滞后 ≤1 s</span></div>
+          <div class="sp-rows">
+            <span><em>类型</em><b class="cfg-atype">—</b></span>
+            <span><em>仪器采样</em><b class="cfg-srate">—</b></span>
+            <span><em>记录长度</em><b class="cfg-apts">—</b></span>
+            <span><em>存储模式</em><b class="cfg-amode">—</b></span>
+          </div>
+        </div>
       </div>
 
       <div class="scope-foot">
         <span class="sf-item sf-run">—</span>
-        <span class="sf-item sf-tdiv">时基 —</span>
-        <span class="sf-item sf-trig">触发 —</span>
         <span class="spacer"></span>
         <span class="sf-item sf-rate">—</span>
       </div>
@@ -1513,9 +1619,10 @@ function scopePanelHtml(d) {
         <p class="hint" style="margin:4px 0 0">
           栅格与仪器面板一一对应：横 10 格 = 时基 ×10，竖 8 格 = 每通道 V/div ×8；纵轴默认直接用仪器的 V/div 与偏置，
           水平延迟 ≠ 0 时横轴刻度、触发点 ▼（t=0）和波形一起按仪器偏移；信号太小时可点「自适应」仅放大本机显示。
-          卡片上的 <b>Pk-Pk / 频率</b> 是仪器自动测量直读（4 个测量槽位，约每 1.2 秒刷新），
-          <b>Vrms / Vavg / Vmax / Vmin</b> 由本机按当前帧回读波形计算（8 位量化，作补充）；
-          通道卡第二行与「水平 / 触发 / 采集」区的设置全部由 SCPI 查询从仪器直读，前面板改动后最多滞后约 1 秒显示。
+          右侧「测量结果」里的 <b>Pk-Pk / 频率</b> 是仪器自动测量直读（4 个测量槽位，约每 1.2 秒刷新），
+          <b>Vrms / Vavg / Vmax / Vmin</b> 由本机按当前帧回读波形计算（8 位量化，作补充）；点按通道读数卡可开关该通道显示。
+          底部的 <b>CH1 / CH2 / 时基 / 触发 / 采集</b> 徽章显示关键设置，<b>点按任一徽章</b>展开该组全部设置
+          （全部由 SCPI 查询从仪器直读，前面板改动后最多滞后约 1 秒显示；点空白处或按 Esc 关闭）。
           <b>实时（RUN）</b>按测量记录绘制（约 6.25 万点 / 31 MSa/s，700 桶包络，实测 200µs/div 约 6–9 帧/秒）；
           <b>STOP 或单次触发完成</b>后自动改读原始记录（最多 10 万点 / 50 MSa/s，2400 桶）高清重绘；
           <b>「高清截图」</b>随时取一帧原始记录保存 3000×1800 PNG（运行中短暂停采后自动恢复 RUN）。
@@ -1544,7 +1651,11 @@ function renderScopePanel(st, d) {
     card.classList.toggle('on', on);
     card.classList.toggle('off', !on);
     const setEl = card.querySelector('.scope-ch-set');
-    if (setEl) setEl.textContent = on ? scopeChSetText(chcfg[String(ch)] || chcfg[ch]) : '—';
+    if (setEl) {
+      const setTxt = on ? scopeChSetText(chcfg[String(ch)] || chcfg[ch]) : '—';
+      setEl.textContent = setTxt;
+      setEl.title = on ? setTxt : '';
+    }
     const setv = (sel, txt) => { const el = card.querySelector(sel); if (el) el.textContent = txt; };
     setv('.vpp', on ? fmtScopeV(c.vpp) : '—');
     setv('.freq', on ? fmtScopeFreq(c.freq) : '—');
@@ -1552,6 +1663,19 @@ function renderScopePanel(st, d) {
     setv('.vavg', on ? fmtScopeV(c.vavg) : '—');
     setv('.vmax', on ? fmtScopeV(c.vmax) : '—');
     setv('.vmin', on ? fmtScopeV(c.vmin) : '—');
+
+    // 通道设置: 底部徽章两行摘要 + 弹层全部字段
+    const cfg = chcfg[String(ch)] || chcfg[ch];
+    const p = scopeChParts(cfg);
+    const setB = (sel, txt) => { const el = $(sel, sec); if (el) el.textContent = txt; };
+    setB(`.scb-ch${ch}-vd`, p.vd || '—');
+    setB(`.scb-ch${ch}-rest`, p.rest || '—');
+    const vdEl = $(`.scb-ch${ch}-vd`, sec);
+    if (vdEl) vdEl.title = p.vd || '';
+    const setPv = (k, txt) => setB(`.pv-ch${ch}-${k}`, txt);
+    setPv('on', d.connected ? (on ? '开' : '关') : '—');
+    setPv('vdiv', p.vdiv); setPv('off', p.off); setPv('cp', p.coupling);
+    setPv('probe', p.probe); setPv('bw', p.bw); setPv('imp', p.imp); setPv('inv', p.invert);
   });
   const runBtn = $('[data-sact="run"]', sec);
   const stopBtn = $('[data-sact="stop"]', sec);
@@ -1581,6 +1705,30 @@ function renderScopePanel(st, d) {
   setCfg('.cfg-srate', sc.srate > 0 ? fmtSaRate(sc.srate) : '—');
   setCfg('.cfg-apts', fmtPoints(sc.acq_points));
   setCfg('.cfg-amode', scopeMapTxt(SCOPE_TXT.amode, sc.acq_mode));
+
+  // 底部设备徽章: 时基 / 触发 / 采集 (关键值 + 摘要; 完整字段在弹层里)
+  const setBadge = (sel, txt) => { const el = $(sel, sec); if (el) el.textContent = txt; };
+  setBadge('.scb-tdiv', sc.tdiv > 0 ? fmtTime(sc.tdiv) + '/div' : '—');
+  const tposN = Number(sc.tpos) || 0;
+  setBadge('.scb-tdiv2', d.connected
+    ? `延迟 ${Math.abs(tposN) > 1e-12 ? (tposN > 0 ? '+' : '') + fmtTime(tposN) : '0s'} · 参考点 ${scopeMapTxt(SCOPE_TXT.tref, sc.tref)}`
+    : '—');
+  let trigMain = '—', trigSub = '—';
+  if (d.connected) {
+    const sl = String(sc.trig_slope || '').toUpperCase();
+    const arrow = sl.startsWith('POS') ? '↑' : (sl.startsWith('NEG') ? '↓' : (sl.startsWith('EITH') ? '↕' : ''));
+    const src = scopeTrigSrcTxt(sc.trig_src);
+    const lv = isFinite(sc.trig) ? fmtDivV(sc.trig) : '—';
+    trigMain = `${src}${arrow ? ' ' + arrow : ''} ${lv}`;
+    const stt = sc.trig_status || (d.run ? 'run' : 'stop');
+    trigSub = [scopeMapTxt(SCOPE_TXT.ttype, sc.trig_mode), scopeMapTxt(SCOPE_TXT.sweep, sc.trig_sweep), scopeMapTxt(SCOPE_TXT.tstat, stt)]
+      .filter(x => x && x !== '—').join(' · ') || '—';
+  }
+  setBadge('.scb-trig', trigMain);
+  setBadge('.scb-trig2', trigSub);
+  setBadge('.scb-acq', sc.srate > 0 ? fmtSaRate(sc.srate) : '—');
+  const acqSub = [scopeMapTxt(SCOPE_TXT.atype, sc.acq_type), fmtPoints(sc.acq_points)].filter(x => x && x !== '—').join(' · ');
+  setBadge('.scb-acq2', d.connected ? (acqSub || '—') : '—');
 
   // 底部信息条: 采集状态 / 时基 / 触发电平 / 帧率
   const fitOn = S.scopeFit === true;

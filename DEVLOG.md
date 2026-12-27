@@ -618,3 +618,25 @@ STOP 100000 点 dx0=50ns（4762 点×1.05µs=5.0001ms）；capture 100000 点 -1
 
 **验证**: 本地服务 + `tools/shot.py` 截图检查 1600×900 / 1280×800 / 1920×1040 及浅色主题（模拟示波器 RUN 有数据），
 通道卡、波形 5:3 框、右栏按钮与三组设置无重叠/裁切，波形随窗口放大。
+
+## 示波器页切到方案 A 布局：顶部快捷键 + 左波形 + 右侧结果栏 + 底部设置徽章 (2026-12-28，未发版)
+
+**需求**: 用户从 design/scope-ui-proposals.html 四版提案中选定方案 A (Tektronix 4/5 系风格的「徽章条 + 结果栏」)。
+
+**改动** (纯前端 HTML/CSS + 少量交互 JS；驱动/接口无改动):
+- `web/app.js` `scopePanelHtml`: 顶栏只留 标题+连接徽标 + RUN/STOP/**单次**/Auto/自适应/高清截图/回读档位;
+  删除旧 `.scope-chans` / `.scope-side` / `.scope-cfg`; 新增 `.scope-main` = 左 `.scope-stage`(波形) + 右 `.scope-results`(226px 测量结果栏:
+  CH1/CH2 读数卡 2 列×3 行, 保留点按开关通道 `data-sact=ch{n}` 与 `.scope-ch-set` 摘要, 底部 `sr-note` 说明 4/4 槽位);
+  新增 `.scope-barbox` = `.scope-badges` 五块徽章 (CH1/CH2/时基/触发/采集, `data-bdg`) + 5 个 `.scope-pop` 弹层。
+- 弹层: 通道弹层 8 字段 (显示/垂直档位/偏置/耦合/探头/带宽/输入阻抗/反相), 时基 4 字段, 触发 6 字段, 采集 4 字段;
+  `scopePopToggle` 点徽章展开/切换, 位置对齐徽章并夹在面板内; 点空白 / Esc / 窗口缩放关闭 (`bindScopePopGlobal`, `scopePopClose`)。
+- `renderScopePanel`: 通道卡摘要加 title; 新增 `scopeChParts()` 拆分 vdiv/off/耦合/探头/带宽/阻抗/反相 → 徽章两行 + 弹层字段;
+  徽章关键值: 时基 `延迟 +x · 参考点`; 触发 `源↑ 电平` / `边沿 · 自动 · 等待触发`; 采集 `采样率` / `普通 · 62.5 k点`。
+  底部 `.scope-foot` 只留 RUN 状态 + 回读/仪器采样两段 (时基/触发已上徽章)。说明折叠文案同步。
+- `web/style.css`: 重写示波器块 —— `.scope-results`/`.sr-h`/`.scope-ch`(新紧凑读数卡)/`.scope-badges`/`.sc-bdg`/`.scope-pop`/`.sp-h`/`.sp-rows`;
+  删除旧 `.scope-side` `.scope-actions` `.scope-cfg` `.cfg-*` `.scope-meas` 等规则; 新增 1280 / 1020 两档窄屏适配;
+  浅色主题补 `.view-scope .view-head button.tiny.ghost` 对比度, 徽章通道色条同步浅色。
+- 新增「单次」按钮 (`data-sact="single"`, 后端 `/api/scope/action` 早已支持 `single`)。
+
+**验证**: 本地服务 + 模拟示波器截图 1600×900 (深/浅色)、1280×800、CH1/触发徽章弹层展开均正常;
+四套回归 (test_scope_hi / test_api_automation / test_mcp / test_power_preset) 全过。README 同步新布局描述。
