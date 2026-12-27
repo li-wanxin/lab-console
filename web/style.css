@@ -1229,32 +1229,36 @@ html.light .scope-ch-name i[data-ch="2"] { background: #127a3a; }
 .scope-ch-vals em {
   font-style: normal; font-size: 10px; letter-spacing: .06em; color: var(--dim-2);
 }
+/* 可用区域: 占满头部/读数卡/底栏/说明之后的剩余空间; 里面居中放 5:3 的屏幕外框 */
+.scope-stage {
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  display: flex; align-items: center; justify-content: center;
+}
+/* 外框 = 示波器屏幕本身 (真机 800x480 ≈ 5:3, 10 格 x 8 格)。
+   尺寸由 drawScope() 按 .scope-stage 可用空间算出, 同时写到 .scope-wave / .scope-screen 上 ——
+   外框贴合画面, 框里不再留空边; 窗口放大/全屏时整体跟着放大。 */
 .scope-wave {
   position: relative; padding: 8px;
   background: var(--inset); border: 1px solid var(--cell-line);
   border-radius: 12px;
   display: flex; align-items: center; justify-content: center;
-  flex: 1 1 0;                 /* 占满头部/读数卡/底栏/说明之后的剩余高度: 窗口放大时波形框跟着放大 */
-  min-height: 320px;
+  flex: 0 0 auto; min-width: 0; min-height: 0;
+  overflow: hidden;
 }
-/* 真机屏幕比例 800x480 ≈ 5:3 (10 格 x 8 格栅格)。
-   具体像素尺寸由 drawScope() 按 .scope-wave 可用空间取最大 5:3 矩形 (窗口/全屏放大时跟着放大) */
 .scope-screen {
   position: relative;
   flex: 0 0 auto;
-  width: 100%;
-  max-width: 100%;
-  aspect-ratio: 5 / 3;
-  margin: 0 auto;
 }
 .scope-canvas { display: block; width: 100%; height: 100%; }
 
 /* 示波器视图固定为主区高度, 不参与主区滚动:
-   否则画布(上一次的像素尺寸)会把栅格行撑开, drawScope 读到的可用高度变成旧值, 布局只涨不缩 —— 
+   否则画布(上一次的像素尺寸)会把栅格行撑开, drawScope 读到的可用高度变成旧值, 布局只涨不缩 ——
    窗口从大缩小后画面就卡在大尺寸上, 底部/右侧被裁掉。这里把高度钉死, 画面尺寸只能由当前可用空间决定。 */
 .view-scope.active { flex: 1 1 0; height: 100%; min-height: 0; }
 .view-scope .scope-panel { height: 100%; min-height: 0; overflow: hidden; }
-.view-scope .scope-wave { min-height: 0; min-width: 0; overflow: hidden; }
+.view-scope .scope-stage { min-height: 0; min-width: 0; overflow: hidden; }
 .scope-foot {
   display: flex; align-items: center; gap: 18px;
   margin-top: 8px; padding: 0 2px;
@@ -1281,7 +1285,7 @@ html.light .scope-ch-name i[data-ch="2"] { background: #127a3a; }
     grid-area: meas; grid-template-columns: 1fr;
     margin: 0; align-self: start; align-content: start;
   }
-  .scope-panel > .scope-wave { grid-area: wave; }
+  .scope-panel > .scope-stage { grid-area: wave; }
   .scope-panel > .scope-foot { grid-area: foot; }
   .scope-panel > .hint { grid-area: hint; }
   .scope-panel .scope-ch-vals { flex-wrap: wrap; gap: 8px 14px; }

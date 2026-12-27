@@ -519,3 +519,23 @@ capture 压缩/全量/已停不改状态/运行中恢复 RUN。
   宽屏栅格行改 `minmax(0, 1fr)`。示波器页不再随内容撑高主区，画面尺寸只由当前可用空间决定。
 - web/app.js: ensurePanels 给示波器 section 加 `view-scope` 类；drawScope 尺寸计算加兜底——
   算出的 W/H 若超出可用区则按高度/宽度重取，极端矮窗口（如 1100x560）也保证落在框内。
+
+## 示波器：外框贴合 5:3 画面，不再在框里留空边 (2026-12-27)
+
+**用户反馈**: 点了全屏/刚打开，"框里的数据没有跟着放大/还是有空边"。根因是外框 `.scope-wave`
+始终铺满可用区域，而画面为了保证与真机一致的 5:3 只能取最大内接矩形并居中，框比画面大出一截
+（10:06 首图是左右留白，后来变成上下留白），观感上像"数据没放大"。
+
+**改法**:
+- web/app.js `scopePanelHtml`: 外包一层 `.scope-stage`（占满可用区、居中），里面才是
+  `.scope-wave`（可见外框：内边距 8 + 边框 1）。
+- `drawScope`: 量 `.scope-stage` 的可用尺寸减去外框的 padding/border，取最大 5:3 矩形，
+  同时把尺寸写到 `.scope-screen`（W×H）和 `.scope-wave`（W+18 × H+18）—— 外框 = 屏幕本身。
+- web/style.css: 新增 `.scope-stage { flex:1 1 0; min-height:0; min-width:0; display:flex; center }`；
+  `.scope-wave` 改 `flex:0 0 auto; overflow:hidden`（不再 flex:1）；宽屏栅格区改 `grid-area: wave`
+  挂到 `.scope-stage`；`.view-scope .scope-stage { overflow:hidden }`。
+
+**实测** (1564x961 / 1920x975 / 2300x1000 / 2560x1400 / 1424x861 / 1100x560)：
+外框始终 = 画面 + 18px（gapX/gapY=18），画幅 5:3（1.664–1.668），全部落在 stage 内，主区无滚动；
+1920/2300 这类"宽而矮"的窗口变成高度受限、外框居中左右留白（框外是主背景，不再有框内空带）。
+后端回归 `test_scope_hi.py`、`test_mcp.py` 仍全过。未发版。

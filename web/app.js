@@ -1373,11 +1373,13 @@ function scopePanelHtml(d) {
         </button>`).join('')}
       </div>
 
-      <div class="scope-wave">
-        <div class="scope-screen">
-          <canvas class="scope-canvas"></canvas>
+      <div class="scope-stage">
+        <div class="scope-wave">
+          <div class="scope-screen">
+            <canvas class="scope-canvas"></canvas>
+          </div>
+          <div class="scope-empty">未连接 · 左侧选择「USB 直连」后点连接</div>
         </div>
-        <div class="scope-empty">未连接 · 左侧选择「USB 直连」后点连接</div>
       </div>
 
       <div class="scope-foot">
@@ -1487,18 +1489,22 @@ function drawScope(d) {
   if (!sec) return;
   const cv = $('.scope-canvas', sec);
   if (!cv) return;
-  const wrap = cv.parentElement;              // .scope-screen
-  const box = wrap.parentElement;             // .scope-wave (可用区域)
+  const wrap = cv.parentElement;              // .scope-screen (显示画面 5:3)
+  const box = wrap.parentElement;             // .scope-wave (带内边距/边框的屏幕外框)
+  const stage = box ? box.parentElement : null;   // .scope-stage (可用区域)
   const empty = $('.scope-empty', sec);
   if (empty) empty.style.display = d.connected ? 'none' : '';
 
-  // 屏幕尺寸 = .scope-wave 可用空间里最大的 5:3 矩形 (和真机屏幕同比例):
-  // 窗口放大/全屏时, 波形框跟着放大; 不再用固定 vh 上限。
+  // 画面 = 可用区域里最大的 5:3 矩形; 外框(.scope-wave)同时缩到画面大小 ——
+  // 外框始终就是示波器屏幕本身, 里面不再留空边 (窗口放大/全屏时整体跟着放大)。
+  if (!stage) return;
   const csBox = box ? getComputedStyle(box) : null;
-  const padX = csBox ? (parseFloat(csBox.paddingLeft) || 0) + (parseFloat(csBox.paddingRight) || 0) : 0;
-  const padY = csBox ? (parseFloat(csBox.paddingTop) || 0) + (parseFloat(csBox.paddingBottom) || 0) : 0;
-  const availW = box ? Math.floor(box.clientWidth - padX) : 0;
-  const availH = box ? Math.floor(box.clientHeight - padY) : 0;
+  const padX = csBox ? (parseFloat(csBox.paddingLeft) || 0) + (parseFloat(csBox.paddingRight) || 0)
+                     + (parseFloat(csBox.borderLeftWidth) || 0) + (parseFloat(csBox.borderRightWidth) || 0) : 0;
+  const padY = csBox ? (parseFloat(csBox.paddingTop) || 0) + (parseFloat(csBox.paddingBottom) || 0)
+                     + (parseFloat(csBox.borderTopWidth) || 0) + (parseFloat(csBox.borderBottomWidth) || 0) : 0;
+  const availW = Math.floor(stage.clientWidth - padX);
+  const availH = Math.floor(stage.clientHeight - padY);
   if (availW < 200 || availH < 120) return;   // 视图尚未布局 (隐藏/尺寸为 0)
   // 始终落在可用区之内 (5:3 优先); 极端矮窗口下宁可按高度定尺寸也不溢出被裁
   let W = Math.max(240, Math.min(availW, Math.round(availH * 5 / 3)));
@@ -1509,6 +1515,8 @@ function drawScope(d) {
   }
   wrap.style.width = W + 'px';
   wrap.style.height = H + 'px';
+  box.style.width = Math.round(W + padX) + 'px';
+  box.style.height = Math.round(H + padY) + 'px';
 
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const bw = Math.round(W * dpr), bh = Math.round(H * dpr);
