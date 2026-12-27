@@ -118,4 +118,5 @@ MODELS["load"]["IT8512"] = {
 - 约定：控制类工具把全量快照裁成 `/api/state` 同级（`_compact` 去 history/recent/wave/models…）；
   `lab_limits_set` 改回读 `/api/state`（全量快照无 limits）；`lab_scope_wave` 默认 `max_points=1000`；
   缺参/类型/枚举非法在调用时本地先校验（尤其 sweep 按 type 校验必填项，避免线程内半途失败）。
+- 示波器高清：`lab_scope_capture` → `POST /api/scope/capture`（`Bench.scope_capture`，停采读原始记录 10 万点 + 运行中自动恢复 RUN）。
 - 版本：`SERVER_VERSION` 与 `APP_VERSION` 同步手改（当前 0.0.9）。文档 `docs/MCP.md`，测试 `tools/test_mcp.py`。

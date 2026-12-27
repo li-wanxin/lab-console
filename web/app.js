@@ -1348,6 +1348,7 @@ function scopePanelHtml(d) {
         <div class="spacer"></div>
         <button class="tiny" data-sact="run" title="开始采集">RUN</button>
         <button class="tiny" data-sact="stop" title="停止采集">STOP</button>
+        <button class="tiny ghost" data-sact="shot" title="读取示波器原始记录（最多 10 万点 / 50 MSa/s）并保存高清 PNG（3000×1800）。运行中会短暂停采约 0.3 秒后自动恢复 RUN">高清截图</button>
         <button class="tiny ghost" data-sact="fit" title="纵轴放大：按本帧幅度铺满屏幕（默认关闭，此时严格按仪器 V/div 与偏置显示，与示波器面板一致）">自适应</button>
         <select class="tiny-select" data-srate title="回读频率：越高越流畅，但对仪器自身屏幕的干扰越大">
           <option value="fast">快</option>
@@ -1390,11 +1391,11 @@ function scopePanelHtml(d) {
         栅格与示波器面板一一对应：横 10 格 = 时基 ×10，竖 8 格 = 每通道 V/div ×8，
         中间十字是触发点与 0V 基准，纵轴默认直接使用仪器的 V/div 与偏置，
         因此波形的幅度、位置与面板完全一致；信号太小时可点「自适应」放大本机显示。
-        波形逐帧从设备回读：仪器每次取数都要等一次新采集，采集窗口越长越慢 ——
+        <b>实时（RUN）</b>按每次回读的测量记录绘制（约 6.25 万点 / 31 MSa/s，700 桶包络，保证帧率）——
         实测 200µs/div 约 6–9 帧/秒，10ms/div 约 3.5，20ms/div 约 2.6。
-        「回读采样」是 USB 实际拿到的点间隔（点数模式 MAXimum，运行中约 6 万点），
-        仪器面板上的采样率是内部 ADC 速率，两者仍相差约 16 倍；
-        停止采集后回读会切换到原始记录（最多 10 万点，约 50 MSa/s）。
+        <b>停止后（STOP 或单次触发完成）</b>自动改读原始记录（最多 10 万点 / 50 MSa/s），
+        用 2400 桶（像素级）包络重绘，细节补齐，底部「回读采样」也会切到 50 MSa/s。
+        <b>「高清截图」</b>随时可取一帧原始记录（运行中会短暂停采并自动恢复 RUN），保存 3000×1800 PNG。
       </p>`;
 }
 
@@ -1437,10 +1438,12 @@ function renderScopePanel(st, d) {
   if (rateSel && S.scopeRate && rateSel.value !== S.scopeRate) rateSel.value = S.scopeRate;
   const setTxt = (sel, txt) => { const el = $(sel, sec); if (el) el.textContent = txt; };
   const rateMode = S.scopeRate || 'mid';
+  const wStop = (d.wave || {})['ch1'] || (d.wave || {})['ch2'];
+  const nStop = wStop ? (wStop.n0 || (wStop.y || []).length) : 0;
   setTxt('.sf-run', !d.connected ? '未连接'
     : (rateMode === 'pause' ? '已暂停回读（仪器屏幕不受打扰）'
       : (d.run ? `RUN · ${(sc.fps || 0).toFixed(1)} 帧/秒${rateMode === 'slow' ? ' · 慢档' : ''}`
-               : 'STOP · 已冻结')));
+               : `STOP · 已冻结${nStop ? `（高清原始记录 ${nStop} 点）` : ''}`)));
   setTxt('.sf-tdiv', sc.tdiv ? `时基 ${fmtTime(sc.tdiv)}/div` : '时基 —');
   setTxt('.sf-trig', (d.connected && isFinite(sc.trig)) ? `触发 ${fmtDivV(sc.trig)}` : '触发 —');
   const w1 = (d.wave || {})['ch1'], w2 = (d.wave || {})['ch2'];
@@ -1498,9 +1501,25 @@ function drawScope(d) {
     cv.style.height = H + 'px';
   }
   const g = cv.getContext('2d');
-  applyScopeChColors();          // 画布颜色跟随当前主题 (深/浅底各一套)　
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const sc = d.scope || {};
+  const wave = d.wave || {};
+  const w0 = wave.ch1 || wave.ch2;
+  const npts = w0 ? (w0.n0 || (w0.y || []).length) : 0;
+  const hudRight = (d.run ? (sc.fps ? `${sc.fps.toFixed(1)} 帧/秒` : '') : '高清')
+    + (npts ? (d.run && !sc.fps ? '' : ' · ') + `${npts} 点` : '');
+  paintScope(g, W, H, {
+    wave, sc, connected: !!d.connected, run: !!d.run, fit: S.scopeFit === true,
+    hudRight, bg: '',
+  });
+}
+
+/* 把示波器画面画到任意 2D 上下文 —— 可见画布与「高清截图」共用同一套绘制。
+   o = { wave, sc, connected, run, fit, hudRight, bg } */
+function paintScope(g, W, H, o) {
+  applyScopeChColors();          // 画布颜色跟随当前主题 (深/浅底各一套)
   g.clearRect(0, 0, W, H);
+  if (o.bg) { g.fillStyle = o.bg; g.fillRect(0, 0, W, H); }
 
   const css = getComputedStyle(document.documentElement);
   const cGrid = css.getPropertyValue('--line-hi').trim() || '#2e4055';
@@ -1547,17 +1566,17 @@ function drawScope(d) {
   g.beginPath(); g.moveTo(padL, cy0); g.lineTo(padL + pw, cy0); g.stroke();
   g.globalAlpha = 1;
 
-  const wave = d.wave || {};
-  const sc = d.scope || {};
+  const wave = o.wave || {};
+  const sc = o.sc || {};
   const tdiv = sc.tdiv > 0 ? sc.tdiv : 0;
   const chs = [1, 2].filter(ch => wave['ch' + ch] && wave['ch' + ch].y && wave['ch' + ch].y.length > 1);
 
   g.font = '11px "JetBrains Mono", Consolas, monospace';
   if (!chs.length) {
-    if (!d.connected) return;             // 未连接的提示交给 DOM 遮罩, 避免重复
+    if (!o.connected) return;             // 未连接的提示交给 DOM 遮罩, 避免重复
     g.fillStyle = cText;
     g.textAlign = 'center';
-    g.fillText(d.run ? '等待波形数据…' : '已停止采集（点 RUN 继续）',
+    g.fillText(o.run ? '等待波形数据…' : '已停止采集（点 RUN 继续）',
       padL + pw / 2, padT + ph / 2);
     return;
   }
@@ -1565,7 +1584,7 @@ function drawScope(d) {
   // 纵轴默认严格跟随仪器 (V/div 与偏置直接取 :CHANnel<n>:SCALe?/OFFSet?),
   // 这样每一格代表的电压、0V 线的位置都与示波器面板完全一致;
   // 信号很小时可手动开「自适应」放大, 仅影响本机显示, 不改变仪器设置。
-  const fitUser = S.scopeFit === true;
+  const fitUser = !!o.fit;
   const view = {};
   chs.forEach(ch => {
     const w = wave['ch' + ch];
@@ -1709,15 +1728,16 @@ function drawScope(d) {
     g.fillText(`${SCOPE_CH[ch].name} ${fmtDivV(vw.vdiv || 0)}/div${tag}`, hx, padT - 7);
     hx += 168;
   });
-  g.fillStyle = cText2;
-  g.textAlign = 'right';
-  const fps = sc.fps ? `${sc.fps.toFixed(1)} 帧/秒` : '';
-  const npts = (wave['ch' + chs[0]] && wave['ch' + chs[0]].n0) || 0;
-  g.fillText(fps + (npts ? ` · ${npts} 点` : ''), padL + pw, padT - 7);
+  if (o.hudRight) {
+    g.fillStyle = cText2;
+    g.textAlign = 'right';
+    g.fillText(o.hudRight, padL + pw, padT - 7);
+  }
 
 }
 
 async function scopeAction(devId, action) {
+  if (action === 'shot') return scopeShot(devId);
   if (action === 'fit') {
     S.scopeFit = !(S.scopeFit === true);
     const sec = $('#view-' + devId);
@@ -1732,6 +1752,109 @@ async function scopeAction(devId, action) {
     render(r);
   } catch (e) {
     toast(e.message, true);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 示波器高清截图：取一帧原始记录（停采后最多 10 万点 / 50 MSa/s）      */
+/* 运行中会短暂停采约 0.3 秒再自动恢复 RUN（后端 /api/scope/capture）  */
+/* ------------------------------------------------------------------ */
+const SCOPE_SHOT_W = 1500, SCOPE_SHOT_H = 900, SCOPE_SHOT_SCALE = 2;  // 输出 3000×1800 PNG
+
+function buildScopeShotCanvas(cap) {
+  // 后端通道帧 → 与 d.wave 相同的绘图结构 (ch1/ch2)
+  const wave = {};
+  Object.keys(cap.channels || {}).forEach(k => {
+    const c = cap.channels[k];
+    if (!c || !c.y || !c.y.length) return;
+    wave['ch' + k] = {
+      y: c.y, x0: c.x0 || 0, dx: c.dx || 0, dx0: c.dx || 0,
+      n0: c.n_original || c.n || c.y.length, vdiv: c.vdiv || 0, off: c.off || 0,
+    };
+  });
+  const cv = document.createElement('canvas');
+  cv.width = SCOPE_SHOT_W * SCOPE_SHOT_SCALE;
+  cv.height = SCOPE_SHOT_H * SCOPE_SHOT_SCALE;
+  const g = cv.getContext('2d');
+  g.setTransform(SCOPE_SHOT_SCALE, 0, 0, SCOPE_SHOT_SCALE, 0, 0);
+  const css = getComputedStyle(document.documentElement);
+  const bg = css.getPropertyValue('--panel').trim() || '#111821';
+  const d = new Date();
+  const p2 = n => String(n).padStart(2, '0');
+  const stamp = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} `
+    + `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
+  const w0 = wave.ch1 || wave.ch2;
+  const npts = w0 ? (w0.n0 || 0) : 0;
+  const chs = Object.keys(wave).map(k => k.slice(2)).join('/');
+  paintScope(g, SCOPE_SHOT_W, SCOPE_SHOT_H, {
+    wave,
+    sc: { tdiv: cap.tdiv || 0, trig: cap.trig || 0, srate: cap.srate || 0, fps: 0 },
+    connected: true, run: !!cap.run, fit: S.scopeFit === true,
+    hudRight: `高清 · CH${chs} · 原始记录 ${npts} 点 · ${stamp}`,
+    bg,
+  });
+  return cv;
+}
+
+function canvasToBlob(cv) {
+  return new Promise((resolve, reject) => {
+    cv.toBlob(b => (b ? resolve(b) : reject(new Error('生成图片失败'))), 'image/png');
+  });
+}
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result || '').split(',').pop() || '');
+    fr.onerror = () => reject(fr.error || new Error('读取图片失败'));
+    fr.readAsDataURL(blob);
+  });
+}
+
+async function savePng(blob, fileName) {
+  const bridge = window.pywebview && window.pywebview.api;
+  if (bridge && bridge.save_png) {
+    const b64 = await blobToBase64(blob);
+    const r = await bridge.save_png(b64, fileName);
+    if (!r || r.cancelled) return null;
+    if (!r.ok) throw new Error(r.error || '保存失败');
+    return r.path;
+  }
+  // 浏览器模式：触发下载
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  return fileName;
+}
+
+async function scopeShot(devId) {
+  const sec = $('#view-' + devId);
+  const btn = sec && $('[data-sact="shot"]', sec);
+  if (btn && btn.disabled) return;
+  const dev = STATUS && STATUS.devices.find(x => x.id === devId);
+  if (dev && !dev.connected) { toast('示波器未连接', true); return; }
+  if (btn) { btn.disabled = true; btn.textContent = '抓取中…'; }
+  try {
+    const cap = await api('/api/scope/capture', { dev: devId, max_points: 0 });
+    const cv = buildScopeShotCanvas(cap);
+    const blob = await canvasToBlob(cv);
+    const d = new Date();
+    const p2 = n => String(n).padStart(2, '0');
+    const name = `示波器截图_${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}_`
+      + `${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.png`;
+    const saved = await savePng(blob, name);
+    if (saved) {
+      toast(`高清截图已保存${cap.was_run ? '（已自动恢复 RUN）' : ''}\n${saved}`);
+    }
+  } catch (e) {
+    toast(e.message || String(e), true);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '高清截图'; }
   }
 }
 

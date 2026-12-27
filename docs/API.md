@@ -3,7 +3,7 @@
 > 适用对象：**另一套软件 / 自动化测试脚本**通过本机 HTTP 接口控制 Lab Console 的仪器、读取实时值与波形、录制数据。
 > 适用版本：v0.0.9 起；标注「新增」的接口为自动化增强（源码已可用，随下一次发版进入安装包）。
 > 契约版本：`api_version = 1`（见 `GET /api/info`）。
-> 给 AI 客户端用？同套能力的 MCP 封装见 [`docs/MCP.md`](MCP.md)（`mcp_server.py`，stdio，27 个工具，内部转发到本 HTTP API）。
+> 给 AI 客户端用？同套能力的 MCP 封装见 [`docs/MCP.md`](MCP.md)（`mcp_server.py`，stdio，28 个工具，内部转发到本 HTTP API）。
 
 ---
 
@@ -109,6 +109,7 @@ python app.py --port 8765 --no-browser
 | `/api/power/set` / `/api/power/output` | 电源设定 / 输出开关 |
 | `/api/load/set` / `/api/load/input` | 负载设定 / 输入开关 |
 | `/api/scope/action` | 示波器操作（run/stop/single/auto/通道/回读频率） |
+| `/api/scope/capture` | 高清单次抓取：读原始记录（最多 10 万点 / 50 MSa/s），运行中读完自动恢复 RUN（新增） |
 | `/api/estop` | 紧急停止（关全部输出与输入） |
 | `/api/shutdown` | 急停并退出程序（新增） |
 | `/api/limits` | 软件保护限值 |
@@ -183,7 +184,7 @@ python app.py --port 8765 --no-browser
 - `models`、`model_specs`：型号表与串口波特率能力
 - `history`：均匀降采样后的整段历史（≤360 条），每条 `{t, devs: {d1: {ch1:[v,i,p],…}, d2: {load:[v,i,p], lset:[mode, level]}, d3: {scope: {ch1:[vpp,freq], …}}}}`
 - `recent`：最近 ≤200 条原始采样（同上结构）
-- `devices[].wave`：示波器绘图缓存 `{ch1: {y, x0, dx, dx0, n0, vdiv, off}, ch2: …}`（已按 700 桶 min/max 包络降采样，供界面绘图）
+- `devices[].wave`：示波器绘图缓存 `{ch1: {y, x0, dx, dx0, n0, vdiv, off}, ch2: …}`（min/max 包络，供界面绘图）。**运行中** 700 桶（≤1400 点，轻量实时）；**停采后（STOP / 单次触发完成）**自动切到 2400 桶（≤4800 点）——数据源同时从测量记录（约 6.25 万点 / 31 MSa/s）变为原始记录（最多 10 万点 / 50 MSa/s），`n0` 为原始点数
 - `ports`、`has_serial`
 
 > 自动化如果只是要实时值，别用 `/api/status`（体积大且带历史）。**测点取值以 `/api/state` 为准**。
@@ -233,6 +234,45 @@ python app.py --port 8765 --no-browser
 - 抓取会与界面采集线程互斥（同一 USB 链路），期间界面波形帧率略降，属正常。
 - 停采（`action=stop` 或 `single` 完成后）取到的是原始记录（最多 10 万点、约 50 MSa/s）；RUN 中取到测量记录（约 62 500 点、约 31 MSa/s）。
 - `single` 触发采集后，可循环 `GET /api/scope/wave?fresh=1`（或等 `/api/state` 的 `run=false`）再取数。
+
+#### 高清单次抓取：`POST /api/scope/capture`（新增）
+
+取一帧**原始记录**：读取示波器已开启的全部通道（停采后最多 10 万点 / 50 MSa/s，20 ns/点）。
+用于截图、报告或需要比实时回读（约 6.25 万点 / 31 MSa/s）更细的瞬时波形。
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `dev` | ✔ | 示波器 id |
+| `max_points` | | 每通道点数上限；默认 `0` = 不压缩返回全部原始点；`>1` 按 min/max 包络压缩 |
+
+行为：
+
+- **运行中（RUN）**：先 `:STOP` → 逐通道读原始记录 → 读完自动 `:RUN` 恢复（约 0.3–0.5 s；期间仪器屏幕会闪一下，可能错过一次触发）。`was_run=true`、返回的 `run=true`。
+- **已停止（STOP 或单次触发后）**：直接读当前冻结的记录，不改变运行状态（`was_run=false`、`run=false`）。
+- 全程独占该示波器的 USB 链路（`Dev.io`），界面采集线程排队等待；同时刷新 `/api/status` 的 `wave`（停采状态下为 2400 桶高清包络）、`channels` 测量值与 `run`。
+- 报错（400）：未连接 / 不是示波器 / 没有开启的通道 / `max_points` 非整数。
+
+返回（节选）：
+
+```json
+{
+  "ok": true, "dev": "d3", "was_run": true, "run": true,
+  "tdiv": 0.0002, "trig": 1.0875, "srate": 500000000.0, "ts": 1798040100.2,
+  "channels": {
+    "1": {"dev": "d3", "ch": 1, "fresh": true, "x0": -0.001, "dx": 2e-08,
+          "n": 100000, "n_original": 100000, "t_end": 0.00099998,
+          "vdiv": 1.0, "off": 0.0, "tdiv": 0.0002, "trig": 1.0875,
+          "srate": 500000000.0, "run": true,
+          "vpp": 0.2814, "vavg": -0.0009, "freq": 81800.0, "downsampled": false,
+          "y": [ ... ]},
+    "2": { ... }
+  }
+}
+```
+
+每个通道的字段与 `GET /api/scope/wave` 完全一致（压缩规则相同：`downsampled=true` 时相邻两元素为同一时间桶的 min/max）。
+
+> 界面「高清截图」按钮即调用本接口：`max_points=0` 取原始记录 → 浏览器端按 3000×1800 重绘栅格/读数/波形 → 另存为 PNG（桌面版弹系统另存为对话框）。
 
 ### 5.5 `GET /api/record/data?id=<id>`（新增）
 
@@ -306,7 +346,7 @@ CC `(0, max_i]`、CV `(0, max_v]`、CW `(0, max_p]`、CR `[0.01, max_r]`。
 | `action` | 作用 |
 |---|---|
 | `run` | 连续采集 |
-| `stop` | 停止采集（冻结） |
+| `stop` | 停止采集（冻结）。之后快照 `wave` 自动改用原始记录的高密度包络（2400 桶，见 5.3） |
 | `single` | 单次触发采集（触发后自动停止） |
 | `auto` | 自动设置（Auto，会占约 1.2 s，并重置测量槽位） |
 | `ch1` / `ch2` | 切换该通道显示（开↔关） |

@@ -84,6 +84,35 @@ class Api:
             traceback.print_exc()
             return {"ok": False, "error": str(exc)}
 
+    def save_png(self, data_b64: str, default_name: str = "示波器截图.png") -> dict:
+        """示波器高清截图（浏览器端 canvas 生成的 PNG base64）：另存为对话框并写文件。"""
+        try:
+            import base64
+            raw = base64.b64decode(str(data_b64).split(",", 1)[-1] if "," in str(data_b64)[:80]
+                                   else data_b64)
+            if not raw:
+                return {"ok": False, "error": "图片数据为空"}
+            if self._window is None or self.wv is None:
+                return {"ok": False, "error": "当前环境不支持另存为对话框"}
+            target = self._window.create_file_dialog(
+                self.wv.SAVE_DIALOG,
+                directory=self.last_dir,
+                save_filename=default_name or "示波器截图.png",
+                file_types=("PNG 图片 (*.png)",),
+            )
+            if not target:
+                return {"ok": False, "cancelled": True}
+            path = Path(target if isinstance(target, str) else target[0])
+            if path.suffix.lower() != ".png":
+                path = path.with_suffix(".png")
+            path.write_bytes(raw)
+            self.last_dir = str(path.parent)
+            backend.BENCH.log("ok", f"已保存示波器截图 {path.name}（{path.stat().st_size} 字节）")
+            return {"ok": True, "path": str(path)}
+        except Exception as exc:  # noqa: BLE001
+            traceback.print_exc()
+            return {"ok": False, "error": str(exc)}
+
     def pick_save_path(self, default_name: str = "") -> dict:
         """记录功能：弹出另存为对话框，只返回所选路径，不写文件。"""
         try:

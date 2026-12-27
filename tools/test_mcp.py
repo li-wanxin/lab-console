@@ -125,13 +125,13 @@ try:
         "lab_info", "lab_state", "lab_status", "lab_ports", "lab_selftest",
         "lab_connect", "lab_disconnect", "lab_device_add", "lab_device_remove", "lab_device_reorder",
         "lab_power_set", "lab_power_output", "lab_load_set", "lab_load_input",
-        "lab_scope_action", "lab_scope_wave",
+        "lab_scope_action", "lab_scope_wave", "lab_scope_capture",
         "lab_sweep_start", "lab_sweep_stop", "lab_sweep_status",
         "lab_record_start", "lab_record_stop", "lab_record_data", "lab_record_export",
         "lab_record_discard", "lab_estop", "lab_limits_set", "lab_shutdown",
     }
     assert set(names) == expected, set(names) ^ expected
-    assert len(names) == len(set(names)) == 27, len(names)
+    assert len(names) == len(set(names)) == 28, len(names)
     for t in tools:
         assert t["description"], t["name"]
         sch = t["inputSchema"]
@@ -252,6 +252,32 @@ try:
     res, p = tool("lab_scope_action", dev="d3", action="bogus")
     assert res.get("isError") is True and "action" in p["error"], p
     print("scope action OK")
+
+    # 高清单次抓取: 压缩 / 全量 / 运行状态恢复
+    res, cap = tool("lab_scope_capture", dev="d3", max_points=300)
+    assert not res.get("isError"), cap
+    assert cap["ok"] is True and isinstance(cap["was_run"], bool), cap
+    assert "1" in cap["channels"], cap["channels"].keys()
+    c1 = cap["channels"]["1"]
+    for k in ("y", "x0", "dx", "n", "n_original", "vdiv", "off", "vpp", "vavg", "freq"):
+        assert k in c1, ("capture 帧缺字段", k)
+    assert len(c1["y"]) <= 300, len(c1["y"])
+    res, st = tool("lab_state")
+    assert dev(st, "d3")["run"] is True, ("抓取后应恢复 RUN", dev(st, "d3").get("run"))
+    res, cap2 = tool("lab_scope_capture", dev="d3", max_points=0)
+    assert not res.get("isError"), cap2
+    c12 = cap2["channels"]["1"]
+    assert c12["n"] == c12["n_original"] == len(c12["y"]) > 0
+    res, p = tool("lab_scope_capture")
+    assert res.get("isError") is True and "dev" in p["error"], p
+    # 已 STOP 时抓取不改变状态
+    tool("lab_scope_action", dev="d3", action="stop")
+    res, cap3 = tool("lab_scope_capture", dev="d3", max_points=200)
+    assert not res.get("isError") and cap3["was_run"] is False and cap3["run"] is False, cap3
+    res, st = tool("lab_state")
+    assert dev(st, "d3")["run"] is False
+    tool("lab_scope_action", dev="d3", action="run")
+    print("scope capture OK: was_run =", cap["was_run"], "n =", c12["n"])
 
     # ---- 8) 记录：开始 → 取数 → 停止 → 导出 → 记录消失 ----
     tmpdir = tempfile.mkdtemp(prefix="labconsole_mcp_")

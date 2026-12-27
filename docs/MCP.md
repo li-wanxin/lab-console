@@ -75,7 +75,7 @@ python tools/test_mcp.py
 | `initialize` | 返回 `protocolVersion`、`capabilities.tools`、`serverInfo{name:"lab-console", version}`、`instructions`（中文用法摘要） |
 | `notifications/initialized` 等 `notifications/*` | 通知，无响应 |
 | `ping` | 返回 `{}` |
-| `tools/list` | 返回 27 个工具（全部一次性返回，无分页） |
+| `tools/list` | 返回 28 个工具（全部一次性返回，无分页） |
 | `tools/call` | 调工具；返回 `content[]` + `structuredContent`，失败时 `isError: true` |
 | `resources/list` / `prompts/list` | 返回空数组（未提供资源/提示词，仅为兼容部分客户端） |
 | `logging/setLevel` | 空操作，返回 `{}` |
@@ -102,12 +102,12 @@ python tools/test_mcp.py
 - **快照裁剪**：控制类工具底层返回 20 KB+ 全量快照（含 `history`/`recent`/`wave`/`models`…），MCP 层会裁成
   `/api/state` 同级（保留 `devices`（示波器去掉 `wave`）、`limits`、`sweep` 摘要、`recordings`、`pending`、`alerts`…）。
   需要历史曲线或扫描点时请用 `lab_status` / `lab_sweep_status`。
-- `lab_scope_wave` 默认 `max_points=1000`，用一个响应塞下波形；要原始点请显式传 `max_points: 0`
+- `lab_scope_wave` / `lab_scope_capture` 默认 `max_points=1000`，用一个响应塞下波形；要原始点请显式传 `max_points: 0`
   （运行中约 62 500 点 / 停采最多 100 000 点，文本会到几 MB，非必要别用）。
 
 ---
 
-## 4. 工具总览（27 个）
+## 4. 工具总览（28 个）
 
 | 工具 | 作用 | 对应 HTTP 接口 | 标注 |
 |---|---|---|---|
@@ -127,6 +127,7 @@ python tools/test_mcp.py
 | `lab_load_input` | 负载输入开关 | `POST /api/load/input` | **破坏性** |
 | `lab_scope_action` | 示波器 run/stop/single/auto/通道/回读频率 | `POST /api/scope/action` | 写 |
 | `lab_scope_wave` | 取一帧示波器波形 | `GET /api/scope/wave` | 只读 |
+| `lab_scope_capture` | 高清单次抓取（原始记录；运行中短暂停采后自动恢复 RUN） | `POST /api/scope/capture` | 写 |
 | `lab_sweep_start` | 启动 IV 扫描（异步） | `POST /api/sweep/start` | 写 |
 | `lab_sweep_stop` | 停止扫描 | `POST /api/sweep/stop` | **破坏性** |
 | `lab_sweep_status` | 扫描进度 + 点数据 | `GET /api/status` → `sweep` | 只读 |
@@ -265,6 +266,18 @@ busy, buffered, recordings[], pending[], alerts[]`。devices 里：电源 `chann
 - RUN 中约 62 500 点 / 31 MSa/s；停采（`stop` 或 `single` 触发完成）后为原始记录最多 100 000 点 / 50 MSa/s。
 - 抓取与界面采集线程互斥（同一 USB 链路），期间界面帧率略降属正常；**不需要**界面停在示波器页。
 
+**`lab_scope_capture`** — 高清单次抓取（`POST /api/scope/capture`）。读示波器**已开启的全部通道**的原始记录（最多 10 万点 / 50 MSa/s）。
+
+| 参数 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `dev` | string 必填 | — | 示波器 id |
+| `max_points` | int | 1000 | 每通道点数上限；`0` = 不压缩返回全部原始点（每通道 10 万点，文本很大） |
+
+- 运行中会短暂 `:STOP` → 读原始记录 → 自动 `:RUN` 恢复（约 0.3–0.5 s，仪器屏幕会闪一下、可能错过一次触发）；
+  已停止则直接读冻结记录、不改变状态。
+- 返回：`{ok, dev, was_run, run, tdiv, trig, srate, ts, channels: {"1": 帧, "2": 帧}}`，
+  每帧结构与 `lab_scope_wave` 相同（`y/x0/dx/n/n_original/vdiv/off/vpp/vavg/freq/downsampled`）。
+
 ### 5.6 IV 扫描
 
 **`lab_sweep_start`** — 异步执行；同一时间只能一个；电源与负载都必须已连接。
@@ -355,6 +368,9 @@ lab_scope_wave {dev:"d3", ch:1, max_points:1000}
 想抓「单次触发」的完整记录：`lab_scope_action {action:"single"}` → 轮询 `lab_state` 直到 `d3.run=false`
 → `lab_scope_wave {dev:"d3", ch:1, max_points:0}`（最多 10 万点 / 50 MSa/s）。
 
+随时想要一帧高分辨率原始记录（运行中也可）：`lab_scope_capture {dev:"d3", max_points:0}` ——
+读完自动恢复 RUN；界面「高清截图」按钮用的是同一个接口（`max_points=0` → 3000×1800 PNG）。
+
 ### 6.3 记录 + 导出
 
 ```
@@ -413,7 +429,7 @@ loop: lab_sweep_status  → sweep.running 为 false 即结束；points[] 即结�
 | 工具返回「无法连接 Lab Console 服务」 | 先启动 Lab Console（桌面版或 `--headless --port 8765`）；若端口不固定，确认 `%APPDATA%\LabConsole\api.json` 存在且内容 port 对应正在运行的进程；也可显式 `--url http://127.0.0.1:<port>` |
 | `api.json` 存在但连不上 | 上次进程被硬杀留下的陈旧文件；重新启动 Lab Console 覆盖它，或改用 `--url`/默认端口 |
 | 客户端工具列表为空 / 服务启动即退 | 在终端跑 `python mcp_server.py --debug` 看 stderr；常见原因：`args` 里的路径含空格未正确引用、Python 路径写错、把 `--debug` 写在了路径前 |
-| 调用 `lab_scope_wave` 报「未连接」/「该设备不是示波器」 | 用 `lab_info` 看 `role=scope` 的 id，先 `lab_connect {dev, port:"USB", sim:true}` 可无硬件联调 |
+| 调用 `lab_scope_wave` / `lab_scope_capture` 报「未连接」/「该设备不是示波器」 | 用 `lab_info` 看 `role=scope` 的 id，先 `lab_connect {dev, port:"USB", sim:true}` 可无硬件联调 |
 | 示波器波长 / 编码异常 | 客户端需按 UTF-8 读写 stdio；本服务直接写 UTF-8 字节、`\n` 分隔，不依赖系统代码页 |
 | `lab_record_export` 报被占用 | 关掉打开该 xlsx 的 Excel；或先 `lab_record_data` 取数 |
 | 调用看似"卡住" | 串口/设备操作串行：连接失败最多等串口超时（1 s）或 USB 超时（6 s）；`lab_scope_wave fresh=true` 0.25–0.5 s；扫描本身在后台不阻塞调用 |
@@ -423,7 +439,7 @@ loop: lab_sweep_status  → sweep.running 为 false 即结束；points[] 即结�
 ## 10. 测试与扩展
 
 - 回归：`python tools/test_mcp.py` —— 起一个进程内模拟 Lab Console（随机端口），子进程拉起 `mcp_server.py`，
-  覆盖 initialize/版本协商/通知无回包/ping/tools/list（27 个 + schema + annotations）/各类工具调用
+  覆盖 initialize/版本协商/通知无回包/ping/tools/list（28 个 + schema + annotations）/各类工具调用
   （预置→连接→输出→急停、负载、示波器压缩波形、记录→导出、IV 扫描、限值、设备增删重排）/参数与协议错误。
 - 加新工具：在 `mcp_server.py` 里照现有样式写一个 `@_tool("lab_xxx", 描述, schema, required, hints)` 函数，
   函数里用 `CLIENT.get/post` 调 HTTP 接口即可；`tools/list` 与 `tools/call` 自动包含。新接口请同步补 `docs/API.md`。

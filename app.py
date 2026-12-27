@@ -49,6 +49,8 @@ POLL_INTERVAL = 0.8          # 轮询周期 (秒)
 HISTORY_POINTS = 20000       # 数据缓存点数 (约 4.4 小时 @0.8s)
 CHART_POINTS = 360           # 界面曲线降采样上限（全量历史均匀取点）
 TABLE_POINTS = 200           # 数据表取最近这么多原始点
+WAVE_VIEW_BUCKETS = 700      # 示波器运行中的绘图桶数 (min/max 包络 ≤1400 点; 轻量实时)
+WAVE_VIEW_BUCKETS_HI = 2400  # 停采原始记录 (最多 10 万点 / 50 MSa/s) 的绘图桶数: 像素级细节
 
 # 程序版本（发布用, 与 setup.iss 的 MyAppVersion 保持一致）; 界面资源版本 v84
 APP_VERSION = "0.0.9"
@@ -144,17 +146,24 @@ class Dev:
             d.update(self.state)
         return d
 
-    def _build_wave_view(self, ch: int) -> dict | None:
+    def _build_wave_view(self, ch: int, buckets: int | None = None) -> dict | None:
         """把某通道最近一帧波形降采样成绘图数据 (采集线程内调用, 每帧一次)。
 
         每个桶取最小/最大两点（包络），而不是简单抽点——否则高频噪声
         在抽点后会产生混叠，画出来是一堆假毛刺。
+
+        buckets 缺省按运行状态自动选: 运行中用 WAVE_VIEW_BUCKETS (700, 轻量实时);
+        已停采 (STOP / single 后读到的是原始记录, 最多 10 万点 / 50 MSa/s) 用
+        WAVE_VIEW_BUCKETS_HI (2400), 把细节补出来。
         """
         w = (self.state.get("wave") or {}).get(ch)
         ys = (w or {}).get("y") or []
         if not ys:
             return None
-        per_ch = 700
+        if buckets is None:
+            running = bool(getattr(self.driver, "running", True))
+            buckets = WAVE_VIEW_BUCKETS if running else WAVE_VIEW_BUCKETS_HI
+        per_ch = max(1, int(buckets))
         step = max(1, -(-len(ys) // per_ch))
         pts: list[float] = []
         for i in range(0, len(ys), step):
@@ -1053,6 +1062,151 @@ class Bench:
             dev.state["run"] = bool(getattr(drv, "running", True))
             return self.snapshot()
 
+    @staticmethod
+    def _envelope(ys: list[float], max_points: int) -> tuple[list[float], int]:
+        """按 min/max 包络把 ys 压到不超过 max_points 个点; 返回 (新数组, 每桶原始点数)。"""
+        n0 = len(ys)
+        per = max(1, max_points // 2)          # 每对 (min,max) 两点
+        step = max(1, -(-n0 // per))
+        pts: list[float] = []
+        for i in range(0, n0, step):
+            seg = ys[i:i + step]
+            lo, hi = min(seg), max(seg)
+            if seg.index(lo) <= seg.index(hi):
+                pts.extend((lo, hi))
+            else:
+                pts.extend((hi, lo))
+        return pts, step
+
+    def _pack_wave(self, dev: Dev, ch: int, w: dict, sc: dict, run_state: bool,
+                   max_points: int, fresh: bool, ts: float) -> dict:
+        """把一帧原始波形组装成对外统一结构 (scope_wave / scope_capture 共用)。
+
+        调用方须持有 self.lock。
+        """
+        meta = dict(dev.channels[ch])
+        csc = (sc.get("ch") or {}).get(ch) or (sc.get("ch") or {}).get(str(ch)) or {}
+        ys = list(w.get("y") or [])
+        dx0 = float(w.get("dx") or 0.0)
+        x0 = float(w.get("x0") or 0.0)
+        n0 = len(ys)
+        out = {
+            "dev": dev.id, "ch": ch, "fresh": bool(fresh), "ts": ts,
+            "x0": x0, "dx": dx0, "n": n0, "n_original": n0,
+            "t_end": (x0 + (n0 - 1) * dx0) if n0 else x0,   # 时间: t[i] = x0 + i*dx
+            "vdiv": float(csc.get("vdiv") or 0.0),
+            "off": float(csc.get("off") or 0.0),
+            "tdiv": float(sc.get("tdiv") or 0.0),
+            "trig": float(sc.get("trig") or 0.0),
+            "srate": float(sc.get("srate") or 0.0),
+            "run": bool(run_state),
+            "vpp": float(meta.get("vpp") or 0.0),
+            "vavg": float(meta.get("vavg") or 0.0),
+            "freq": float(meta.get("freq") or 0.0),
+            "downsampled": False,
+        }
+        if max_points > 1 and n0 > max_points:
+            pts, step = self._envelope(ys, max_points)
+            out["y"] = [round(float(v), 6) for v in pts]
+            out["dx"] = dx0 * step
+            out["n"] = len(pts)
+            out["downsampled"] = True
+        else:
+            out["y"] = [round(float(v), 6) for v in ys]
+        return out
+
+    def scope_capture(self, dev_id: str, max_points: int = 0) -> dict:
+        """高清单次抓取: 读每路已开启通道的原始记录 (停采后最多 10 万点 / 50 MSa/s)。
+
+        - 运行中: 先 :STOP → 读完 → 自动 :RUN 恢复 (约 0.3~0.5 s, 仪器屏幕会闪一下);
+        - 已停采 (STOP / single 后): 直接读当前冻结的记录, 不改变运行状态。
+        返回 {ok, dev, was_run, run, tdiv, trig, srate, ts, channels: {"1": 帧, "2": 帧}},
+        每帧结构与 scope_wave 相同; max_points=0 返回全部原始点。
+        """
+        try:
+            max_points = int(max_points or 0)
+        except (TypeError, ValueError):
+            raise InstrumentError("参数需为整数: max_points")
+        with self.lock:
+            dev = self.get_dev(dev_id)
+            if dev.role != "scope":
+                raise InstrumentError("该设备不是示波器")
+            if dev.driver is None:
+                raise InstrumentError(f"{dev.name} 未连接")
+        drv = dev.driver
+        ts = time.time()
+        frames: dict[int, dict] = {}
+        with dev.io:                       # 整个过程独占 USB 链路: 采集线程不会插进来读到半截
+            sc = drv.scales()
+            onmap = sc.get("ch") or {}
+            enabled = [c for c in (1, 2)
+                       if bool((onmap.get(c) or onmap.get(str(c)) or {}).get("on"))]
+            if not enabled:
+                raise InstrumentError("示波器没有开启的通道")
+            was_run = bool(getattr(drv, "running", True))
+            if was_run:
+                drv.stop()
+                time.sleep(0.02)           # 等 STOP 生效后再取记录
+            try:
+                for c in enabled:
+                    frames[c] = drv.waveform(c)
+                try:
+                    meas = drv.measurements()
+                except InstrumentError:
+                    meas = {}
+                try:
+                    sc = drv.scales()      # 取完重新读档位, 与数据同一时刻
+                except InstrumentError:
+                    pass
+            finally:
+                if was_run:
+                    drv.run()              # 无论读取是否出错都恢复 RUN
+        with self.lock:
+            wave = dev.state.setdefault("wave", {})
+            sc_ch = sc.get("ch") or {}
+            for c in (1, 2):
+                om = sc_ch.get(c) or sc_ch.get(str(c)) or {}
+                if "on" in om:
+                    dev.channels[c]["on"] = bool(om["on"])
+            for c in enabled:
+                w = frames[c]
+                wave[c] = w
+                ys = w.get("y") or []
+                m = meas.get(c) or meas.get(str(c)) or {}
+                if "vpp" in m:
+                    dev.channels[c]["vpp"] = m["vpp"]
+                if "freq" in m:
+                    dev.channels[c]["freq"] = m["freq"]
+                if ys:
+                    dev.channels[c]["vavg"] = sum(ys) / len(ys)
+                    if "vpp" not in m:
+                        dev.channels[c]["vpp"] = max(ys) - min(ys)
+            for c in (1, 2):
+                if not dev.channels[c].get("on"):
+                    wave.pop(c, None)
+            dev.state["scales"] = sc
+            run_state = bool(getattr(drv, "running", True))
+            dev.state["run"] = run_state
+            view = dev.state.setdefault("wave_view", {})
+            for c in (1, 2):
+                key = f"ch{c}"
+                if dev.channels[c].get("on"):
+                    built = dev._build_wave_view(c)
+                    if built:
+                        view[key] = built
+                else:
+                    view.pop(key, None)
+            chs = {str(c): self._pack_wave(dev, c, frames[c], sc, run_state,
+                                           max_points, True, ts)
+                   for c in enabled}
+            return {
+                "ok": True, "dev": dev.id, "was_run": was_run, "run": run_state, "ts": ts,
+                "tdiv": float(sc.get("tdiv") or 0.0),
+                "trig": float(sc.get("trig") or 0.0),
+                "srate": float(sc.get("srate") or 0.0),
+                "channels": chs,
+            }
+
     def scope_wave(self, dev_id, ch: int = 1, fresh: bool = True,
                    max_points: int = 0) -> dict:
         """供自动化/外部程序取一帧示波器波形（不依赖界面是否在看示波器页）。
@@ -1116,47 +1270,9 @@ class Bench:
                 if built:
                     dev.state.setdefault("wave_view", {})[f"ch{ch}"] = built
         with self.lock:
-            meta = dict(dev.channels[ch])
             run_state = bool(dev.state.get("run", getattr(drv, "running", True)))
             sc = dev.state.get("scales") or sc
-        csc = (sc.get("ch") or {}).get(ch) or (sc.get("ch") or {}).get(str(ch)) or {}
-        ys = list(w.get("y") or [])
-        dx0 = float(w.get("dx") or 0.0)
-        x0 = float(w.get("x0") or 0.0)
-        n0 = len(ys)
-        out = {
-            "dev": dev.id, "ch": ch, "fresh": bool(fresh), "ts": ts,
-            "x0": x0, "dx": dx0, "n": n0, "n_original": n0,
-            "t_end": (x0 + (n0 - 1) * dx0) if n0 else x0,   # 时间: t[i] = x0 + i*dx
-            "vdiv": float(csc.get("vdiv") or 0.0),
-            "off": float(csc.get("off") or 0.0),
-            "tdiv": float(sc.get("tdiv") or 0.0),
-            "trig": float(sc.get("trig") or 0.0),
-            "srate": float(sc.get("srate") or 0.0),
-            "run": run_state,
-            "vpp": float(meta.get("vpp") or 0.0),
-            "vavg": float(meta.get("vavg") or 0.0),
-            "freq": float(meta.get("freq") or 0.0),
-            "downsampled": False,
-        }
-        if max_points > 1 and n0 > max_points:
-            per = max(1, max_points // 2)          # 每对 (min,max) 两点
-            step = -(-n0 // per)
-            pts: list[float] = []
-            for i in range(0, n0, step):
-                seg = ys[i:i + step]
-                lo, hi = min(seg), max(seg)
-                if seg.index(lo) <= seg.index(hi):
-                    pts.extend((lo, hi))
-                else:
-                    pts.extend((hi, lo))
-            out["y"] = [round(float(v), 6) for v in pts]
-            out["dx"] = dx0 * step
-            out["n"] = len(pts)
-            out["downsampled"] = True
-        else:
-            out["y"] = [round(float(v), 6) for v in ys]
-        return out
+            return self._pack_wave(dev, ch, w, sc, run_state, max_points, fresh, ts)
 
     def _safety_check(self) -> None:
         """软件保护: 负载功率/电源电流越限自动脱扣。"""
@@ -1815,6 +1931,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(BENCH.load_input(body["dev"], bool(body["on"])))
             if path == "/api/scope/action":
                 return self._json(BENCH.scope_action(body["dev"], str(body.get("action", ""))))
+            if path == "/api/scope/capture":
+                # 高清单次抓取: 停采读原始记录 (最多 10 万点 / 50 MSa/s), 运行中读完自动恢复 RUN
+                try:
+                    mp = int(body.get("max_points", 0) or 0)
+                except (TypeError, ValueError):
+                    return self._json({"error": "max_points 需为整数"}, 400)
+                return self._json(BENCH.scope_capture(body["dev"], mp))
             if path == "/api/estop":
                 return self._json(BENCH.estop())
             if path == "/api/shutdown":

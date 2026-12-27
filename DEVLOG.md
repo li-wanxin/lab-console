@@ -437,3 +437,44 @@ tools/list(27 个+schema+annotations)/只读工具/参数与协议错误/电源�
 **文档**: `docs/MCP.md`（架构/客户端配置/协议/27 工具详解/工作流示例/安全/差异/排查/扩展）；
 README「方式 D」加 MCP 段与文件树；docs/API.md 顶部交叉引用；ARCHITECTURE 增「MCP 服务」章节。
 未发版（版本号未动）。
+
+## 示波器高清：运行保持轻量，停止/截图补细节 (2026-12-27)
+
+**需求**: 实时显示维持现有分辨率（约 6.25 万点 / 31 MSa/s，700 桶包络）；停止或需要截图时再取原始记录
+（最多 10 万点 / 50 MSa/s）把细节补出来 + 新增「高清截图」按钮。
+
+**后端** (`app.py`):
+- `WAVE_VIEW_BUCKETS=700`（RUN）/ `WAVE_VIEW_BUCKETS_HI=2400`（停采）；`_build_wave_view(ch, buckets=None)`
+  缺省按 `driver.running` 选桶数 → STOP / single 后 `_scope_poll` 读到的原始记录自动以 2400 桶（≤4800 点）入快照 `wave`。
+- `_envelope()` / `_pack_wave()` 抽出 scope_wave 的压缩与打包逻辑（scope_wave 与 capture 共用）。
+- 新增 `Bench.scope_capture(dev, max_points=0)` + `POST /api/scope/capture`：独占 `dev.io`，读已开启全部通道的
+  原始记录；**运行中先 `:STOP` → 读完 `:RUN` 恢复**（finally 保证）；已停则直接读不改状态。返回
+  `{ok, dev, was_run, run, tdiv, trig, srate, ts, channels:{"1":帧,"2":帧}}`（帧结构同 scope_wave）。
+  错误：未连接/非示波器/无通道/参数非整数 → 400。同时刷新 `wave`、`wave_view`、`channels` 测量值。
+- 边界：运行中抓取停-读-跑约 0.3–0.5 s（真机），屏幕会闪一下；`_pre` 缓存由 run()/stop() 清空。
+
+**前端** (`web/app.js` + `desktop.py`):
+- `drawScope` 拆为 `drawScope`（量取可见画布）+ `paintScope(g,W,H,{wave,sc,connected,run,fit,hudRight,bg})`，
+  可见画布与高清截图共用同一套绘制。
+- 示波器头部加「高清截图」按钮（data-sact=shot，scopeAction 拦截）→ `scopeShot()`：
+  `/api/scope/capture {max_points:0}` → `buildScopeShotCanvas`（1500×900 × scale 2 = 3000×1800，主题底色）
+  → PNG blob → 桌面版 `bridge.save_png(base64, 文件名)`（desktop.py 新增 Api.save_png，系统另存为对话框）；
+  浏览器模式走 blob 下载。完成 toast「高清截图已保存（已自动恢复 RUN）」。
+- HUD 右上：RUN 显示 `速率 · N 点`；STOP 显示 `高清 · N 点`；底部 `.sf-run` 停采显示
+  `STOP · 已冻结（高清原始记录 N 点）`；提示文字改写说明三段行为。
+- 运行中寄存器观察：`/api/status` 快照停采时 `wave` 从 ≤1400 点变 ≤4800 点（800 点 sim 实测 800→1600 绘图点）。
+
+**MCP**: `lab_scope_capture`（第 28 个工具，默认 max_points=1000，0=全量），test_mcp 断言 28 个工具并覆盖
+capture 压缩/全量/已停不改状态/运行中恢复 RUN。
+
+**测试**:
+- 新增 `tools/test_scope_hi.py`（sim）：RUN 700 桶(800 点) → STOP 后 2400 桶(1600 点, dx=dx0) → capture 已停
+  was_run=false 全量 800 点 → max_points 压缩 → 运行中 capture was_run=true 后 run=true → 错误路径/通道全关 400；全过。
+- `tools/test_mcp.py`（28 工具 + capture）全过；`tools/test_api_automation.py` 全过。
+- 界面（pywebview 窗口 + sim）：截图确认 RUN 态按钮/提示正常；STOP 态 HUD `高清 · 800 点`、底部
+  `STOP · 已冻结（高清原始记录 800 点）`；桩掉 savePng 跑 `scopeShot` → toast 含 `已自动恢复 RUN` 与文件名，
+  生成的 PNG 307 KB（3000×1800），展开展示栅格/双轴/时间刻度/波形/HUD「高清 · CH1/2 · 原始记录 800 点 · 时间戳」完整。
+- 真机未接（当前无示波器硬件），停-读-跑流程沿用之前真机实测数据（停采 10 万点 / 50 MSa/s，读 0.11 s）。
+
+**文档**: docs/API.md（5.3 wave 桶数说明、5.12 stop 行、新增 capture 小节、POST 表）、docs/MCP.md（28 工具、capture 详解、
+工作流）、README（28 个工具）、ARCHITECTURE（示波器高清一行）。

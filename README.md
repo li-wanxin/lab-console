@@ -89,7 +89,7 @@ python -m PyInstaller --onefile --windowed --name "LabConsole-Portable" ^
 - 常用接口：`GET /api/info`、`GET /api/state`、`GET /api/scope/wave`、`GET /api/record/data`、`POST /api/power/set`、`POST /api/load/set`、`POST /api/estop`、`POST /api/shutdown`；
 - 完整参考：[`docs/API.md`](docs/API.md)（HTTP，外部程序用）与 [`docs/API_PYTHON.md`](docs/API_PYTHON.md)（软件内 Python 调用）。
 
-**给 AI 客户端用（MCP）**：同一套能力还包装成 MCP 服务（`mcp_server.py`，stdio 传输、零第三方依赖、27 个工具），
+**给 AI 客户端用（MCP）**：同一套能力还包装成 MCP 服务（`mcp_server.py`，stdio 传输、零第三方依赖、28 个工具），
 任何支持 MCP 的 AI 客户端（Claude Desktop / Cursor / WorkBuddy 等）配置好命令与路径即可直接控制仪器；
 Lab Console 需同时在运行（桌面版或 `--headless`）。详见 [`docs/MCP.md`](docs/MCP.md)。
 
@@ -260,7 +260,7 @@ lab-console/（本地目录暂名 itech-bench）
 ├── docs/
 │   ├── API.md            # HTTP API 参考（外部自动化程序调用）
 │   ├── API_PYTHON.md     # Python API 参考（软件内调用 Bench/驱动）
-│   └── MCP.md            # MCP 服务参考（AI 客户端用：配置、27 个工具、示例）
+│   └── MCP.md            # MCP 服务参考（AI 客户端用：配置、28 个工具、示例）
 ├── preview/              # v28 以来各版本的界面截图记录
 ├── DEVLOG.md             # 开发与变更记录（接手必读）
 ├── app.ico               # 程序图标

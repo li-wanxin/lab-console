@@ -520,6 +520,23 @@ def tool_scope_wave(a: dict) -> Any:
     return CLIENT.get("/api/scope/wave", query=q, timeout=60.0)
 
 
+@_tool("lab_scope_capture",
+       "高清单次抓取：读示波器已开启通道的原始记录（停采后最多 10 万点 / 50 MSa/s，比实时回读约 6.25 万点 / 31 MSa/s 更细）。"
+       "若示波器正在 RUN，会短暂 :STOP → 读完自动恢复 :RUN（约 0.3~0.5 秒，期间仪器屏幕会闪一下，可能错过一次触发）；"
+       "已 STOP 则直接读当前冻结记录，不改变运行状态。一次返回全部已开启通道。"
+       "返回 {ok, dev, was_run, run, tdiv, trig, srate, ts, channels: {\"1\": {...同 lab_scope_wave 单通道结构...}, \"2\": {...}}}。"
+       "max_points>0 时每通道按 min/max 包络压缩（默认 1000 点/通道）；0 = 每通道返回全部原始点（10 万点，文本很大）。",
+       {"dev": {"type": "string", "description": "示波器设备 id"},
+        "max_points": {"type": "integer", "description": "每通道点数上限，默认 1000；0 = 不压缩返回全部原始点"}},
+       ("dev",), SAFE_WRITE)
+def tool_scope_capture(a: dict) -> Any:
+    mp = _num(a, "max_points", 1000, int)
+    if mp < 0:
+        raise LabError("max_points 不能为负")
+    return CLIENT.post("/api/scope/capture",
+                       {"dev": str(_need(a, "dev")), "max_points": mp}, timeout=60.0)
+
+
 # ---------------- IV 扫描 ----------------
 
 @_tool("lab_sweep_start",
