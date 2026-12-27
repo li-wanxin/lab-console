@@ -104,3 +104,18 @@ MODELS["load"]["IT8512"] = {
   自动脱扣、`/api/shutdown` 先急停再退出（避免硬杀进程留下输出开启）。
 - 并发语义: `Bench.lock` 串行全部设备操作（连接/扫描会阻塞其它请求数秒），
   `Dev.io` 串行单台仪器驱动调用；新增 Bench 方法须自带加锁，返回值应可被 `json.dumps`。
+
+## MCP 服务 (mcp_server.py)
+
+- 定位：给 AI 客户端（Claude Desktop / Cursor / WorkBuddy…）用的薄包装层；**不碰驱动**，
+  全部通过本机 HTTP API 转发，因此 Lab Console 必须处于运行状态（桌面版或 `--headless`）。
+- 传输：stdio，换行分隔的 JSON-RPC 2.0（UTF-8 bytes 直写 `sys.stdout.buffer`，避开 Windows 文本模式
+  `\r\n` 与代码页问题）；支持 `initialize`(版本协商 2025-06-18/2025-03-26/2024-11-05)、`ping`、
+  `tools/list`、`tools/call`；`notifications/*` 不回包；批量请求顺手兼容。
+- 零第三方依赖（stdlib only，单文件可拷走）；工具注册用 `@_tool(name, desc, schema, required, hints)` 装饰器，
+  函数内 `CLIENT.get/post` 调 HTTP；`CLIENT` 按 `--url` > `LAB_CONSOLE_URL` > api.json > `LAB_CONSOLE_PORT`
+  > 8765 的顺序找服务，HTTP 400 等转成 `isError` 工具结果（非 JSON-RPC 协议错误）。
+- 约定：控制类工具把全量快照裁成 `/api/state` 同级（`_compact` 去 history/recent/wave/models…）；
+  `lab_limits_set` 改回读 `/api/state`（全量快照无 limits）；`lab_scope_wave` 默认 `max_points=1000`；
+  缺参/类型/枚举非法在调用时本地先校验（尤其 sweep 按 type 校验必填项，避免线程内半途失败）。
+- 版本：`SERVER_VERSION` 与 `APP_VERSION` 同步手改（当前 0.0.9）。文档 `docs/MCP.md`，测试 `tools/test_mcp.py`。

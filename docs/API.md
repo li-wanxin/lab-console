@@ -3,6 +3,7 @@
 > 适用对象：**另一套软件 / 自动化测试脚本**通过本机 HTTP 接口控制 Lab Console 的仪器、读取实时值与波形、录制数据。
 > 适用版本：v0.0.9 起；标注「新增」的接口为自动化增强（源码已可用，随下一次发版进入安装包）。
 > 契约版本：`api_version = 1`（见 `GET /api/info`）。
+> 给 AI 客户端用？同套能力的 MCP 封装见 [`docs/MCP.md`](MCP.md)（`mcp_server.py`，stdio，27 个工具，内部转发到本 HTTP API）。
 
 ---
 

@@ -407,3 +407,33 @@ onedir 静默残留旧产物，需手动移走旧目录后重建（并核对 _in
 
 **未做(写入文档限制)**: 示波器时基/垂直/触发细调 API、示波器记录导出、SSE/WebSocket 推送、鉴权、
 内置序列引擎。
+
+## MCP 服务（2026-12-27）
+
+**需求**: 用户确认「API 和 MCP 都做」，给 AI 客户端提供标准工具接入（HTTP API 已在 2026-12-23 完成）。
+
+**实现** (`mcp_server.py`，仓库根目录，零第三方依赖):
+- stdio + 换行分隔 JSON-RPC 2.0；支持 initialize(协议版本协商 2025-06-18/2025-03-26/2024-11-05)、ping、
+  tools/list、tools/call；通知不回包；批量兼容；stdout 直写 UTF-8 bytes（避开 Windows \r\n / 代码页），
+  日志仅 --debug 到 stderr。顺序处理（长调用期间后续请求排队，与 Bench 串行语义一致）。
+- 27 个工具（`lab_*`）：info/state/status/ports/selftest、connect/disconnect/device add/remove/reorder、
+  power_set/power_output、load_set/load_input、scope_action/scope_wave、sweep_start/stop/status、
+  record_start/stop/data/export/discard、estop/limits_set/shutdown；带 annotations（只读/写/破坏性）。
+- 服务发现：--url > LAB_CONSOLE_URL > %APPDATA%/LabConsole/api.json > LAB_CONSOLE_PORT > 8765；
+  连接失败重试下一个候选；工具结果 `content[0].text`(JSON) + `structuredContent`，失败 `isError: true`
+  + `{ok:false, error, http_status?}`。
+- 工具层适配：控制类快照 `_compact` 裁掉 history/recent/wave/models…（20KB+ → 2KB 级）；
+  `lab_limits_set` 改回 `/api/state`（全量快照无 limits 字段）；`lab_scope_wave` 默认 max_points=1000；
+  缺参/类型/枚举/sweep 按 type 的必填项在本地先校验，报错信息比后端更早更明确。
+- 踩坑：argparse help 里的 `%APPDATA%` 必须写 `%%APPDATA%%`（否则 `_check_help` 抛 badly formed help string）；
+  测试默认 max_points 压缩断言要兼容 sim 波形点数 < 1000（downsampled 只有原始点数超限才为 true）。
+
+**测试** (`tools/test_mcp.py`): 进程内模拟服务 + 子进程 mcp_server → initialize/版本协商/通知无回包/ping/
+tools/list(27 个+schema+annotations)/只读工具/参数与协议错误/电源预置-连接-输出-急停/负载/示波器压缩波形/
+记录→导出→消失/IV 扫描(3 点+ safe_end 关输出)/限值/设备增删重排/坏 JSON(-32700) 全过。
+另起 `desktop.py --headless --port 8765` 写 api.json，不带 --url 启动 mcp_server：lab_info/lab_state/lab_shutdown
+成功，退出后 api.json 已清理；服务未启动时返回 isError + 启动提示。
+
+**文档**: `docs/MCP.md`（架构/客户端配置/协议/27 工具详解/工作流示例/安全/差异/排查/扩展）；
+README「方式 D」加 MCP 段与文件树；docs/API.md 顶部交叉引用；ARCHITECTURE 增「MCP 服务」章节。
+未发版（版本号未动）。

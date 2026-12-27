@@ -89,6 +89,10 @@ python -m PyInstaller --onefile --windowed --name "LabConsole-Portable" ^
 - 常用接口：`GET /api/info`、`GET /api/state`、`GET /api/scope/wave`、`GET /api/record/data`、`POST /api/power/set`、`POST /api/load/set`、`POST /api/estop`、`POST /api/shutdown`；
 - 完整参考：[`docs/API.md`](docs/API.md)（HTTP，外部程序用）与 [`docs/API_PYTHON.md`](docs/API_PYTHON.md)（软件内 Python 调用）。
 
+**给 AI 客户端用（MCP）**：同一套能力还包装成 MCP 服务（`mcp_server.py`，stdio 传输、零第三方依赖、27 个工具），
+任何支持 MCP 的 AI 客户端（Claude Desktop / Cursor / WorkBuddy 等）配置好命令与路径即可直接控制仪器；
+Lab Console 需同时在运行（桌面版或 `--headless`）。详见 [`docs/MCP.md`](docs/MCP.md)。
+
 ### 没有硬件也能看界面
 
 勾选左侧 **"模拟模式"** 再点连接，两台设备会以联动模型运行（电源带 0.06Ω 输出内阻，负载按 CC/CV/CR/CP 计算电流），扫描和曲线都能跑通。可以先用它熟悉操作。
@@ -245,6 +249,7 @@ python -m PyInstaller --onefile --windowed --name "LabConsole-Portable" ^
 lab-console/（本地目录暂名 itech-bench）
 ├── desktop.py            # 桌面入口：原生窗口 + 另存为对话框
 ├── app.py                # HTTP 服务 + 状态轮询 + 扫描/记录逻辑
+├── mcp_server.py         # MCP 服务（stdio，把 HTTP API 包装成 AI 客户端工具）
 ├── instruments.py        # 仪器驱动（IT6302 / IT8511A+ / IT8510）+ 模拟器，型号可注册
 ├── web/
 │   ├── index.html
@@ -254,7 +259,8 @@ lab-console/（本地目录暂名 itech-bench）
 │   └── shot.py           # 开发用固定窗口截图工具（界面验收）
 ├── docs/
 │   ├── API.md            # HTTP API 参考（外部自动化程序调用）
-│   └── API_PYTHON.md     # Python API 参考（软件内调用 Bench/驱动）
+│   ├── API_PYTHON.md     # Python API 参考（软件内调用 Bench/驱动）
+│   └── MCP.md            # MCP 服务参考（AI 客户端用：配置、27 个工具、示例）
 ├── preview/              # v28 以来各版本的界面截图记录
 ├── DEVLOG.md             # 开发与变更记录（接手必读）
 ├── app.ico               # 程序图标
