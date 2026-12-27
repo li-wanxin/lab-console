@@ -70,14 +70,18 @@ assert code == 200 and scope_of(st)["connected"] is True, st.get("error")
 # 2) 运行中: 700 桶包络 → 800 点原始 → step=2 → 800 个绘图点
 st, w = wait_view(lambda w: w.get("n0") == 800)
 assert len(w["y"]) == 800, len(w["y"])
-assert w["dx0"] > 0 and abs(w["dx"] - 2 * w["dx0"]) < 1e-15, (w["dx"], w["dx0"])
+# 每桶 min/max 两点各占 half-bucket: step=2 → dx = dx0 (总跨度 = n0*dx0, 不横向拉宽)
+assert w["dx0"] > 0 and abs(w["dx"] - w["dx0"]) < 1e-15, (w["dx"], w["dx0"])
+assert abs(len(w["y"]) * w["dx"] - w["n0"] * w["dx0"]) <= 2 * w["dx0"]
 print("run view OK: n0 =", w["n0"], "drawn =", len(w["y"]), "buckets = 700")
 
 # 3) STOP → 自动切到 2400 桶包络 → 1600 个绘图点, dx = dx0
 code, st = post("/api/scope/action", {"dev": "d3", "action": "stop"})
 assert code == 200 and scope_of(st)["run"] is False
 st, w = wait_view(lambda w: len(w.get("y") or []) == 1600)
-assert w["n0"] == 800 and abs(w["dx"] - w["dx0"]) < 1e-15, (w["n0"], w["dx"], w["dx0"])
+# step=1 → 两点各占 dx0/2; 总跨度仍 = n0*dx0 (不会因 1600 点把画面拉宽 2 倍)
+assert w["n0"] == 800 and abs(w["dx"] - w["dx0"] / 2) < 1e-15, (w["n0"], w["dx"], w["dx0"])
+assert abs(len(w["y"]) * w["dx"] - w["n0"] * w["dx0"]) <= 2 * w["dx0"]
 print("stopped view OK: n0 =", w["n0"], "drawn =", len(w["y"]), "buckets = 2400")
 
 # 4) 已停状态高清单次抓取: 不改运行状态, 全量不压缩

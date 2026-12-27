@@ -177,7 +177,9 @@ class Dev:
         return {
             "y": [round(float(v), 4) for v in pts],
             "x0": w.get("x0", 0.0),
-            "dx": w.get("dx", 0.0) * step,      # 降采样后的点间隔 (绘图用)
+            # 降采样后的点间隔 (绘图用): 每个桶出 min/max 两个点, 各占半个桶宽 → step*dx0/2。
+            # (之前写成 step*dx0, 两倍点数各走一个完整步长, 画出来的波形横向被拉宽 2 倍)
+            "dx": w.get("dx", 0.0) * step / 2.0,
             "dx0": w.get("dx", 0.0),            # 原始点间隔 (换算采样率用)
             "n0": len(ys),                      # 原始点数
             "vdiv": meta.get("vdiv", 0.0),
@@ -1097,6 +1099,7 @@ class Bench:
             "vdiv": float(csc.get("vdiv") or 0.0),
             "off": float(csc.get("off") or 0.0),
             "tdiv": float(sc.get("tdiv") or 0.0),
+            "tpos": float(sc.get("tpos") or 0.0),
             "trig": float(sc.get("trig") or 0.0),
             "srate": float(sc.get("srate") or 0.0),
             "run": bool(run_state),
@@ -1108,7 +1111,7 @@ class Bench:
         if max_points > 1 and n0 > max_points:
             pts, step = self._envelope(ys, max_points)
             out["y"] = [round(float(v), 6) for v in pts]
-            out["dx"] = dx0 * step
+            out["dx"] = dx0 * step / 2.0      # 每桶 min/max 两点各占半个桶宽 (否则横向拉宽 2 倍)
             out["n"] = len(pts)
             out["downsampled"] = True
         else:
@@ -1202,6 +1205,7 @@ class Bench:
             return {
                 "ok": True, "dev": dev.id, "was_run": was_run, "run": run_state, "ts": ts,
                 "tdiv": float(sc.get("tdiv") or 0.0),
+                "tpos": float(sc.get("tpos") or 0.0),
                 "trig": float(sc.get("trig") or 0.0),
                 "srate": float(sc.get("srate") or 0.0),
                 "channels": chs,

@@ -1392,7 +1392,8 @@ function scopePanelHtml(d) {
 
       <p class="hint" style="margin:10px 0 0">
         栅格与示波器面板一一对应：横 10 格 = 时基 ×10，竖 8 格 = 每通道 V/div ×8，
-        中间十字是触发点与 0V 基准，纵轴默认直接使用仪器的 V/div 与偏置，
+        中间竖线是屏幕中心（水平延迟，0 延迟时即触发点），顶部 ▼ 是触发点（t=0），
+        仪器设了水平延迟时横轴刻度、▼ 和波形会一起按仪器偏移；纵轴默认直接使用仪器的 V/div 与偏置，
         因此波形的幅度、位置与面板完全一致；信号太小时可点「自适应」放大本机显示。
         <b>实时（RUN）</b>按每次回读的测量记录绘制（约 6.25 万点 / 31 MSa/s，700 桶包络，保证帧率）——
         实测 200µs/div 约 6–9 帧/秒，10ms/div 约 3.5，20ms/div 约 2.6。
@@ -1447,7 +1448,12 @@ function renderScopePanel(st, d) {
     : (rateMode === 'pause' ? '已暂停回读（仪器屏幕不受打扰）'
       : (d.run ? `RUN · ${(sc.fps || 0).toFixed(1)} 帧/秒${rateMode === 'slow' ? ' · 慢档' : ''}`
                : `STOP · 已冻结${nStop ? `（高清原始记录 ${nStop} 点）` : ''}`)));
-  setTxt('.sf-tdiv', sc.tdiv ? `时基 ${fmtTime(sc.tdiv)}/div` : '时基 —');
+  const tposVal = Number(sc.tpos) || 0;
+  let tdivTxt = sc.tdiv ? `时基 ${fmtTime(sc.tdiv)}/div` : '时基 —';
+  if (sc.tdiv && Math.abs(tposVal) > 1e-12) {
+    tdivTxt += ` · 水平延迟 ${tposVal > 0 ? '+' : ''}${fmtTime(tposVal)}`;
+  }
+  setTxt('.sf-tdiv', tdivTxt);
   setTxt('.sf-trig', (d.connected && isFinite(sc.trig)) ? `触发 ${fmtDivV(sc.trig)}` : '触发 —');
   const w1 = (d.wave || {})['ch1'], w2 = (d.wave || {})['ch2'];
   const wv = w1 || w2;
@@ -1588,7 +1594,8 @@ function paintScope(g, W, H, o) {
     const y = Math.round(padT + chh * j) + 0.5;
     g.beginPath(); g.moveTo(padL, y); g.lineTo(padL + pw, y); g.stroke();
   }
-  // 中心十字轴 (触发点 / 0V 基准)
+  // 屏幕中心竖线 = 仪器的「显示参考点」(水平延迟 :TIMebase:POSition 指向的时间, 可非 0);
+  // 延迟为 0 时它就是触发点, 非 0 时触发点由顶部 ▼ 标记另画 (见横轴刻度段)
   g.globalAlpha = 0.9;
   const cx0 = Math.round(padL + pw / 2) + 0.5, cy0 = Math.round(padT + ph / 2) + 0.5;
   g.beginPath(); g.moveTo(cx0, padT); g.lineTo(cx0, padT + ph); g.stroke();
@@ -1599,6 +1606,11 @@ function paintScope(g, W, H, o) {
   const sc = o.sc || {};
   const tdiv = sc.tdiv > 0 ? sc.tdiv : 0;
   const chs = [1, 2].filter(ch => wave['ch' + ch] && wave['ch' + ch].y && wave['ch' + ch].y.length > 1);
+  // 横轴时间锚点: 显示窗口宽 10 格, 中心是显示参考点(水平延迟); 记录左边缘时间 = x0(相对触发点)。
+  // 仪器设了水平延迟 (:TIMebase:POSition ≠ 0) 时 x0 不再是 -5×tdiv, 触发点也不在正中 ——
+  // 刻度、触发标记、波形都必须按 x0 定位, 不能把 0s 固定在屏幕中心 (否则一侧多出空白/另一侧被裁)。
+  const wRef = chs.length ? wave['ch' + chs[0]] : null;
+  const tL = (wRef && isFinite(wRef.x0)) ? Number(wRef.x0) : -(COLS / 2) * tdiv;
 
   g.font = font;
   if (!chs.length) {
@@ -1663,27 +1675,29 @@ function paintScope(g, W, H, o) {
     }
   });
 
-  // ---- 横轴时间刻度 (与仪器一致: 10 格横轴, 中间为触发点 0s) ----
+  // ---- 横轴时间刻度 (10 格 = 时基 ×10; 左边缘 = 记录起点 x0, 触发点 0s 按仪器水平延迟定位) ----
   if (tdiv) {
     g.font = font;
-    const allDiv = cw >= 46 * k;      // 格宽够就每格都标, 否则隔一格标 (但保留 0)
+    const allDiv = cw >= 46 * k;      // 格宽够就每格都标, 否则隔一格标 (但保留 0s 那一格)
     for (let i = 0; i <= COLS; i++) {
-      const isZero = (i === COLS / 2);
+      const t = tL + i * tdiv;
+      const isZero = Math.abs(t) < tdiv * 0.01;
       if (!allDiv && i % 2 !== 0 && !isZero) continue;
-      const t = (i - COLS / 2) * tdiv;
       g.fillStyle = isZero ? cText : cText2;
       g.textAlign = 'center';
       g.fillText(isZero ? '0s' : fmtTime(t), padL + cw * i, padT + ph + 16 * k);
     }
-    // 触发点标记 (仪器顶部的小 T 标记)
-    g.fillStyle = cText2;
-    g.beginPath();
-    const tx = px(0);
-    g.moveTo(tx - 4 * k, padT + 0.5);
-    g.lineTo(tx + 4 * k, padT + 0.5);
-    g.lineTo(tx, padT + 6.5 * k);
-    g.closePath();
-    g.fill();
+    // 触发点标记 (仪器顶部的小 ▼ 标记): t=0 的位置; 水平延迟为 0 时正好在屏幕中心
+    const tx = padL + cw * ((0 - tL) / tdiv);
+    if (tx >= padL - 1 && tx <= padL + pw + 1) {
+      g.fillStyle = cText2;
+      g.beginPath();
+      g.moveTo(tx - 4 * k, padT + 0.5);
+      g.lineTo(tx + 4 * k, padT + 0.5);
+      g.lineTo(tx, padT + 6.5 * k);
+      g.closePath();
+      g.fill();
+    }
   }
 
   // ---- 波形 (按各自 v/div 与偏置换算成格数, 与真机一致) ----
@@ -1700,7 +1714,8 @@ function paintScope(g, W, H, o) {
     g.lineJoin = 'round';
     g.beginPath();
     for (let i = 0; i < ys.length; i++) {
-      const x = px((vw.x0 + i * vw.dx) / tdiv);
+      // x 以记录起点 tL (窗口左边缘) 为 0 格, 保证波形与横轴刻度同一坐标系
+      const x = padL + cw * ((vw.x0 + i * vw.dx - tL) / tdiv);
       const y = py((ys[i] - vw.off) / vw.vdiv);
       i ? g.lineTo(x, y) : g.moveTo(x, y);
     }

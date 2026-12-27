@@ -749,6 +749,7 @@ class DSOX1102G:
         self._pre: dict[int, dict] = {}   # 每通道波形元信息缓存 (元信息查询要 200ms)
         self._wave_ch = 0
         self._last_tdiv = 0.0             # 最近一次时基, 用于感知前面板改档
+        self._last_tpos = None            # 最近一次水平延迟 (:TIMebase:POSition), 改延迟时记录起点 x0 也变
         self._meas_ready = False
         try:
             self.link.write(":WAVeform:FORMat BYTE")
@@ -856,8 +857,12 @@ class DSOX1102G:
         q = self.link.query
         tdiv = parse_float(q(":TIMebase:SCALe?"))
         self._last_tdiv = tdiv
+        tpos = parse_float(q(":TIMebase:POSition?"))   # 触发点到显示参考点(屏幕中心)的时间
+        if self._last_tpos is not None and abs(tpos - self._last_tpos) > 1e-12:
+            self._pre.clear()             # 水平延迟变了 → 记录起点 x0 变, 元信息缓存作废
+        self._last_tpos = tpos
         out = {"tdiv": tdiv,
-               "tpos": parse_float(q(":TIMebase:POSition?")),
+               "tpos": tpos,
                "trig": 0.0,
                "srate": 0.0,
                "ch": {}}

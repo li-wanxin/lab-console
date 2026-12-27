@@ -205,13 +205,13 @@ python app.py --port 8765 --no-browser
 | 字段 | 说明 |
 |---|---|
 | `dev, ch, fresh, ts` | 设备、通道、是否现场抓取、请求时间戳 |
-| `x0, dx, n` | 时间轴：`t[i] = x0 + i*dx`（秒）；`n = len(y)`（`max_points` 压缩后为输出点数） |
+| `x0, dx, n` | 时间轴：`t[i] = x0 + i*dx`（秒，相对触发点）；`n = len(y)`（`max_points` 压缩后为输出点数）。`x0` 是记录起点（显示窗口左边缘）的时刻：仪器设了水平延迟（`:TIMebase:POSition` ≠ 0）时 `x0 ≠ -5×tdiv`，窗口覆盖 `x0 … x0+10×tdiv`，触发点 t=0 在窗口中按延迟偏移。压缩后每桶 min/max 两点各占半个桶宽（`dx = 桶宽/2`），`n×dx ≈ n_original×dx_original` |
 | `n_original` | 压缩前原始点数 |
 | `t_end` | `x0 + (n_original-1) * dx_original` |
 | `y[]` | 电压数组（V）。`downsampled=true` 时每两个相邻元素是同一时间桶的 (min,max) 极小/极大对，桶间隔为新的 `dx` |
 | `downsampled` | 是否压缩 |
 | `vdiv, off` | 该通道垂直档位（V/div）与偏置（V）—— 与示波器面板一致（`off` 是屏幕中心电压） |
-| `tdiv, trig, srate` | 时基（s/div）、触发电平（V）、仪器 ADC 采样率（Sa/s） |
+| `tdiv, tpos, trig, srate` | 时基（s/div）、水平延迟（s，触发点到屏幕中心的偏移，对应 `:TIMebase:POSition?`）、触发电平（V）、仪器 ADC 采样率（Sa/s） |
 | `run` | 示波器是否在 RUN |
 | `vpp, vavg, freq` | 本帧测量（Vpp/Vavg 由本帧波形计算或仪器测量值；freq 来自仪器测量槽位） |
 
@@ -222,7 +222,7 @@ python app.py --port 8765 --no-browser
   "dev": "d3", "ch": 1, "fresh": true, "ts": 1798040100.2,
   "x0": -0.001, "dx": 3.2e-08, "n": 62500, "n_original": 62500,
   "t_end": 0.000999968, "downsampled": false,
-  "vdiv": 1.0, "off": 0.0, "tdiv": 0.0002, "trig": 1.0875, "srate": 500000000.0,
+  "vdiv": 1.0, "off": 0.0, "tdiv": 0.0002, "tpos": 0.0, "trig": 1.0875, "srate": 500000000.0,
   "run": true, "vpp": 0.2814, "vavg": -0.0009, "freq": 81800.0,
   "y": [-0.0012, 0.0138, 0.0301, ...]
 }
@@ -232,7 +232,8 @@ python app.py --port 8765 --no-browser
 
 - 单次抓取约 0.25–0.5 s（仪器每次 `:WAVeform:DATA?` 要等一次新采集）；`fresh=0` 立即返回缓存。
 - 抓取会与界面采集线程互斥（同一 USB 链路），期间界面波形帧率略降，属正常。
-- 停采（`action=stop` 或 `single` 完成后）取到的是原始记录（最多 10 万点、约 50 MSa/s）；RUN 中取到测量记录（约 62 500 点、约 31 MSa/s）。
+- 停采（`action=stop` 或 `single` 完成后）取到的是原始记录（10 万点；点间隔 = 10×tdiv / 10 万，例如 200µs/div → 20 ns/点 ≈ 50 MSa/s，500µs/div → 50 ns/点 ≈ 20 MSa/s）；
+  RUN 中取到测量记录（约 62 500 点，点间隔 = 10×tdiv / 62 500，例如 200µs/div → 32 ns/点 ≈ 31 MSa/s）。
 - `single` 触发采集后，可循环 `GET /api/scope/wave?fresh=1`（或等 `/api/state` 的 `run=false`）再取数。
 
 #### 高清单次抓取：`POST /api/scope/capture`（新增）
@@ -257,7 +258,7 @@ python app.py --port 8765 --no-browser
 ```json
 {
   "ok": true, "dev": "d3", "was_run": true, "run": true,
-  "tdiv": 0.0002, "trig": 1.0875, "srate": 500000000.0, "ts": 1798040100.2,
+  "tdiv": 0.0002, "tpos": 0.0, "trig": 1.0875, "srate": 500000000.0, "ts": 1798040100.2,
   "channels": {
     "1": {"dev": "d3", "ch": 1, "fresh": true, "x0": -0.001, "dx": 2e-08,
           "n": 100000, "n_original": 100000, "t_end": 0.00099998,

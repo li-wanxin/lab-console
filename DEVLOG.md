@@ -539,3 +539,31 @@ capture 压缩/全量/已停不改状态/运行中恢复 RUN。
 外框始终 = 画面 + 18px（gapX/gapY=18），画幅 5:3（1.664–1.668），全部落在 stage 内，主区无滚动；
 1920/2300 这类"宽而矮"的窗口变成高度受限、外框居中左右留白（框外是主背景，不再有框内空带）。
 后端回归 `test_scope_hi.py`、`test_mcp.py` 仍全过。未发版。
+
+## 波形左半段空白 / 时间轴错位：水平延迟 + 包络两倍拉宽 (2026-12-27)
+
+**现象**: 刚连上真机（DSOX1102G，时基 500µs/div），画面左半段（-2.5ms…-1.0ms）没有曲线，
+波形只从 -1.0ms 开始；右侧 2.5ms…4.0ms 被裁掉。
+
+**定位**（真机实测）:
+- 仪器 `:TIMebase:POSition?` = **+1.5ms**（水平延迟，触发点到屏幕中心），显示窗口 = 1.5ms ± 2.5ms
+  = **-1.0ms … +4.0ms**；`:WAVeform:PREamble?` 的 XORigin = -1ms 正是记录起点。
+- 前端横轴把 0s 固定画在屏幕中心（10 格 = -5×tdiv…+5×tdiv），并把波形按 `x0 + i*dx` 画到
+  以 0 为中心的坐标系里 → 记录 -1ms…+4ms 落到第 2…12 格：左边 2 格空、右边 2 格被裁。
+- 顺带发现：min/max 包络（`_build_wave_view` / `_pack_wave`）每桶出两点却按 `step×dx0` 递增，
+  绘图跨度是记录真实跨度的 **2 倍**（真机 62500 点→1390 点×7.2µs=10ms，实际记录 5ms）。
+
+**修复**:
+- instruments.py: `scales()` 记录 `_last_tpos`，水平延迟变化时清空 preamble 缓存（否则 x0 过期最多 8s）。
+- app.py: `_build_wave_view` / `_pack_wave` 的 `dx` 改为 `dx0*step/2`（每桶 min/max 各占半桶宽）；
+  `_pack_wave` 与 `scope_capture` 返回加 `tpos`。
+- web/app.js `paintScope`: 以记录起点 `tL = x0` 为横轴左边缘 —— 刻度 `t = tL + i·tdiv`、
+  触发标记 ▼ 画在 `t=0` 处（水平延迟非 0 时不在正中）、波形 `x = padL + cw·(x0+i·dx−tL)/tdiv`；
+  底栏 `.sf-tdiv` 在延迟非 0 时追加 `· 水平延迟 +1.5ms`；底部说明改写（屏幕中心=水平延迟，▼=触发点）。
+- 测试: test_scope_hi 断言改为 RUN `dx==dx0`、STOP `dx==dx0/2`，并检查 `len(y)*dx ≈ n0*dx0`。
+  docs/API.md、docs/MCP.md 补 `tpos` 字段与 x0 语义。
+
+**真机验证**: tpos=+1.5ms / x0=-1ms 下 —— RUN 62500 点 dx0=80ns（wave_view 1390 点×3.6µs=5.004ms）；
+STOP 100000 点 dx0=50ns（4762 点×1.05µs=5.0001ms）；capture 100000 点 -1.0…4.0ms；
+界面横轴标签 -1.0ms…4.0ms、▼ 在 0s（左起第 2 格）、波形铺满整屏、底栏显示「时基 500µs/div · 水平延迟 +1.5ms」。
+三套回归（test_scope_hi / test_api_automation / test_mcp）全过。

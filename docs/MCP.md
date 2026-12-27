@@ -254,12 +254,12 @@ busy, buffered, recordings[], pending[], alerts[]`。devices 里：电源 `chann
 | 字段 | 说明 |
 |---|---|
 | `dev, ch, fresh, ts` | 设备、通道、是否现场抓取、时间戳 |
-| `x0, dx, n` | 时间轴 `t[i] = x0 + i*dx`（秒）；`n = len(y)` |
+| `x0, dx, n` | 时间轴 `t[i] = x0 + i*dx`（秒，相对触发点）；`n = len(y)`。`x0` 是记录起点：有水平延迟时 ≠ `-5×tdiv` |
 | `n_original` / `t_end` | 压缩前点数 / 压缩前最后时间 |
 | `y[]` | 电压数组（V）。`downsampled=true` 时相邻两元素是同一时间桶的 (min, max) 对，桶间隔为新 `dx` |
 | `downsampled` | 是否压缩 |
 | `vdiv, off` | 该通道 V/div 与偏置（`off` 是屏幕中心电压） |
-| `tdiv, trig, srate` | 时基 s/div、触发电平 V、仪器 ADC 采样率 Sa/s |
+| `tdiv, tpos, trig, srate` | 时基 s/div、水平延迟 s（触发点到屏幕中心）、触发电平 V、仪器 ADC 采样率 Sa/s |
 | `run` | 是否 RUN |
 | `vpp, vavg, freq` | 本帧 Vpp / Vavg（由本帧波形算或仪器测量） / 频率（仪器测量槽位） |
 
@@ -275,8 +275,8 @@ busy, buffered, recordings[], pending[], alerts[]`。devices 里：电源 `chann
 
 - 运行中会短暂 `:STOP` → 读原始记录 → 自动 `:RUN` 恢复（约 0.3–0.5 s，仪器屏幕会闪一下、可能错过一次触发）；
   已停止则直接读冻结记录、不改变状态。
-- 返回：`{ok, dev, was_run, run, tdiv, trig, srate, ts, channels: {"1": 帧, "2": 帧}}`，
-  每帧结构与 `lab_scope_wave` 相同（`y/x0/dx/n/n_original/vdiv/off/vpp/vavg/freq/downsampled`）。
+- 返回：`{ok, dev, was_run, run, tdiv, tpos, trig, srate, ts, channels: {"1": 帧, "2": 帧}}`，
+  每帧结构与 `lab_scope_wave` 相同（`y/x0/dx/n/n_original/vdiv/off/tpos/vpp/vavg/freq/downsampled`）。
 
 ### 5.6 IV 扫描
 
