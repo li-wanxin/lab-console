@@ -1851,7 +1851,6 @@ function paintScope(g, W, H, o) {
 
   const css = getComputedStyle(document.documentElement);
   const cGrid = css.getPropertyValue('--line-hi').trim() || '#2e4055';
-  const cMinor = css.getPropertyValue('--cell-line').trim() || '#1b2937';
   const cText = css.getPropertyValue('--dim-1').trim() || '#a7b7c8';
   const cText2 = css.getPropertyValue('--dim-2').trim() || '#6d8093';
 
@@ -1869,18 +1868,7 @@ function paintScope(g, W, H, o) {
   const px = div => padL + pw / 2 + div * cw;      // 横向 -5..+5 格
   const py = div => padT + ph / 2 - div * chh;     // 纵向 -4..+4 格
 
-  // 次网格: 每格 5 等分的点阵 (接近真机的点状标尺)
-  g.fillStyle = cMinor;
-  for (let i = 0; i <= COLS * 5; i++) {
-    if (i % 5 === 0) continue;
-    const x = Math.round(padL + (pw * i) / (COLS * 5));
-    for (let j = 0; j <= ROWS * 5; j++) {
-      if (j % 5 === 0) continue;
-      g.fillRect(x, Math.round(padT + (ph * j) / (ROWS * 5)), 1, 1);
-    }
-  }
-
-  // 主网格
+  // 主网格 (实机没有次网格点阵, 只在中心十字主轴上刻 1/4 格短刻度, 见下)
   g.strokeStyle = cGrid;
   g.lineWidth = 1;
   g.globalAlpha = 0.45;
@@ -1898,6 +1886,22 @@ function paintScope(g, W, H, o) {
   const cx0 = Math.round(padL + pw / 2) + 0.5, cy0 = Math.round(padT + ph / 2) + 0.5;
   g.beginPath(); g.moveTo(cx0, padT); g.lineTo(cx0, padT + ph); g.stroke();
   g.beginPath(); g.moveTo(padL, cy0); g.lineTo(padL + pw, cy0); g.stroke();
+  // 主轴刻度标 (对照实机 :DISPlay:DATA? 截屏): 中心水平轴 / 中心垂直轴上每 1/4 格一道短刻度,
+  // 十字交点正好落在格线上不重复画 —— 与面板上的栅格刻度一致
+  g.lineWidth = Math.max(1, 1.3 * Math.min(1.4, k));
+  const tk = 3.4 * k;
+  g.beginPath();
+  for (let i = 1; i < COLS * 4; i++) {
+    if (i % 4 === 0) continue;
+    const x = Math.round(padL + (pw * i) / (COLS * 4)) + 0.5;
+    g.moveTo(x, cy0 - tk); g.lineTo(x, cy0 + tk);
+  }
+  for (let j = 1; j < ROWS * 4; j++) {
+    if (j % 4 === 0) continue;
+    const y = Math.round(padT + (ph * j) / (ROWS * 4)) + 0.5;
+    g.moveTo(cx0 - tk, y); g.lineTo(cx0 + tk, y);
+  }
+  g.stroke();
   g.globalAlpha = 1;
 
   const wave = o.wave || {};
