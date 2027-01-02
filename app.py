@@ -404,19 +404,28 @@ class Bench:
 
     def _disconnect_dev(self, dev: Dev, keep_log: bool = False) -> None:
         if dev.driver is not None:
+            drv = dev.driver
             try:
                 if dev.role == "power":
                     self._power_all_off(dev)
                 elif dev.role == "load":
-                    dev.driver.set_input(False)
-                dev.driver.local()
+                    drv.set_input(False)
+                drv.local()
             except Exception:  # noqa: BLE001
                 pass
             try:
-                dev.driver.close()
+                if dev.role == "scope":
+                    # 示波器采集线程与界面共用 USB 链路: 必须拿 dev.io 等正在进行的
+                    # 传输结束后再关句柄, 否则 dispose 失败句柄泄漏, 重连报
+                    # Access denied (只能重启程序/拔插恢复)
+                    with dev.io:
+                        drv.close()
+                        dev.driver = None
+                else:
+                    drv.close()
+                    dev.driver = None
             except Exception:  # noqa: BLE001
-                pass
-            drv, dev.driver = dev.driver, None
+                dev.driver = None
             # 解除模拟器之间的联动引用
             for d in self.devices.values():
                 if d.role == "power" and d.driver is not None and getattr(d.driver, "load", None) is drv:
@@ -984,6 +993,8 @@ class Bench:
             return
         t0 = time.perf_counter()
         with dev.io:
+            if dev.driver is not drv:
+                return                        # 等锁期间被断开/重连: 旧句柄不能再碰
             sc = drv.scales()                 # 1–2ms/项, 每帧都取, 前面板改档立刻跟上
             # 运行状态以仪器为准 (Operation Status 的 Run 位): 前面板按 RUN/STOP、
             # 单次触发完成都能同步 —— 单次触发完成 → running=False → 自动切原始记录的高清包络

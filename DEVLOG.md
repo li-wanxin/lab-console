@@ -655,3 +655,12 @@ STOP 100000 点 dx0=50ns（4762 点×1.05µs=5.0001ms）；capture 100000 点 -1
   `frame_gap` 不会唤醒线程。
 - 修复 (`app.py`): 节流改为 50ms 分片睡眠，每片检查 `frame_gap` 是否已改，改了就立即结束等待。
 - 实测: pause → 帧不再增长；切 mid/fast → 1 秒内恢复约 4.5 帧/秒。
+
+## 修「采集中断开示波器导致 USB 句柄泄漏、重连报 Access denied」(2027-01-02，未发版)
+
+**现象**: 示波器页正在出波形时点「断开」，再点「连接」报 `[Errno 13] Access denied`，需重启程序才能恢复。
+- 根因: `_disconnect_dev` 没有拿 `dev.io` 就直接 `driver.close()`；采集线程可能正在 `:WAVeform:DATA?` 传输中，
+  `dispose_resources` 失败（异常被吞）句柄一直开着。且 `_scope_poll` 进锁后仍用锁外抓的旧 `drv`。
+- 修复 (`app.py`): 示波器断开时先 `with dev.io:` 等传输结束再 `close()` 并置 `dev.driver=None`；
+  `_scope_poll` 进锁后校验 `dev.driver is drv`，不是就返回。
+- 验证: 真机 4.5 帧/秒运行中断开 → 立刻重连成功，帧正常递增。附带确认 `:CHANnel<n>:BANDwidth?` 真机回 `+2.00000000E+008`。
