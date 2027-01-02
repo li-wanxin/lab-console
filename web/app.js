@@ -1618,7 +1618,7 @@ function scopePanelHtml(d) {
         <summary>说明 / 提示</summary>
         <p class="hint" style="margin:4px 0 0">
           栅格与仪器面板一一对应：横 10 格 = 时基 ×10，竖 8 格 = 每通道 V/div ×8；栅格铺满画布，横纵轴的分度值统一写在画布顶部（<b>CH1/CH2 x.xx V/div</b> 与 <b>时基 x/div</b>）。
-          纵轴默认直接用仪器的 V/div 与偏置，水平延迟 ≠ 0 时触发点 ▼（t=0）和波形一起按仪器偏移；信号太小时可点「自适应」仅放大本机显示。
+          纵轴默认直接用仪器的 V/div 与偏置，各通道 0V（偏置）位置用同色虚线贯穿并标 <b>CHx 0V</b>；水平延迟 ≠ 0 时触发点 ▼（t=0）和波形一起按仪器偏移；信号太小时可点「自适应」仅放大本机显示。
           右侧「测量结果」里的 <b>Pk-Pk / 频率</b> 是仪器自动测量直读（4 个测量槽位，约每 1.2 秒刷新），
           <b>Vrms / Vavg / Vmax / Vmin</b> 由本机按当前帧回读波形计算（8 位量化，作补充）；点按通道读数卡可开关该通道显示。
           底部的 <b>CH1 / CH2 / 时基 / 触发 / 采集</b> 徽章显示关键设置，<b>点按任一徽章</b>展开该组全部设置
@@ -1954,12 +1954,13 @@ function paintScope(g, W, H, o) {
     if (!vw) return;
     const vdiv = vw.vdiv > 0 ? vw.vdiv : 0;
     if (!vdiv) return;
-    // 0V(通道偏置) 位置色标: 画在绘图区内侧, 波形之后补画, 免得被波形盖住
+    // 0V(通道偏置) 位置: 贯穿的虚线 + 边缘色标三角 + `CHx 0V` 文字, 让零轴一目了然
     const zd = py((0 - vw.off) / vdiv);
     if (zd > padT - 1 && zd < padT + ph + 1) {
-      zeroMarks.push({ side: ax.side, zd, color: SCOPE_CH[ax.ch].color });
+      zeroMarks.push({ side: ax.side, zd, color: SCOPE_CH[ax.ch].color, ch: ax.ch });
     }
   });
+
 
   // ---- 横轴: 不再在轴边写文字 (时基/div 已挪到顶部 HUD), 只保留触发点 0s 的顶部 ▼ 标记 ----
   if (tdiv) {
@@ -2018,8 +2019,22 @@ function paintScope(g, W, H, o) {
   }
   g.restore();
 
-  // 0V 色标最后画, 保证不被波形盖住
+  // 零轴 (各通道 0V/偏置位置) 最后画, 压在波形上面才看得见:
+  // 同色虚线贯穿绘图区 + 边缘三角色标 + 带底色的 `CHx 0V` 小标签
+  const bgInset = css.getPropertyValue('--inset').trim() || '#0e141c';
   zeroMarks.forEach(m => {
+    // 1) 零轴虚线 (压在波形上面, 加粗一点才显眼)
+    g.save();
+    g.strokeStyle = m.color;
+    g.globalAlpha = 0.85;
+    g.setLineDash([5 * k, 5 * k]);
+    g.lineWidth = 1.25 * Math.min(1.5, k);
+    g.beginPath();
+    g.moveTo(padL, m.zd);
+    g.lineTo(padL + pw, m.zd);
+    g.stroke();
+    g.restore();
+    // 2) 边缘三角色标
     const ax0 = m.side === 'left' ? padL + 0.5 : padL + pw - 0.5;
     const dir = m.side === 'left' ? 1 : -1;
     g.fillStyle = m.color;
@@ -2029,6 +2044,23 @@ function paintScope(g, W, H, o) {
     g.lineTo(ax0 + dir * 7 * k, m.zd + 4 * k);
     g.closePath();
     g.fill();
+    // 3) `CHx 0V` 标签 (垫一块底色 + 同色细边, 避免和波形挤在一起看不清)
+    const label = `CH${m.ch} 0V`;
+    g.font = `600 ${(11 * k).toFixed(1)}px "JetBrains Mono", Consolas, monospace`;
+    const tw = g.measureText(label).width;
+    const bx = m.side === 'left' ? padL + 10 * k : padL + pw - 10 * k - tw - 8 * k;
+    const nearTop = m.zd - 18 * k < padT + 10 * k;
+    const by = nearTop ? m.zd + 6 * k : m.zd - 19 * k;   // 标签框顶; 太靠上就翻到线下面
+    g.globalAlpha = 0.92;
+    g.fillStyle = bgInset;
+    g.fillRect(bx, by, tw + 8 * k, 16 * k);
+    g.globalAlpha = 1;
+    g.strokeStyle = m.color;
+    g.lineWidth = 1;
+    g.strokeRect(bx + 0.5, by + 0.5, tw + 8 * k - 1, 16 * k - 1);
+    g.fillStyle = m.color;
+    g.textAlign = 'left';
+    g.fillText(label, bx + 4 * k, by + 12 * k);
   });
 
   // ---- 角落读数 (像真机的 HUD) ----
