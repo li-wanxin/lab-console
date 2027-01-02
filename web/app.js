@@ -1617,8 +1617,8 @@ function scopePanelHtml(d) {
       <details class="hint-fold">
         <summary>说明 / 提示</summary>
         <p class="hint" style="margin:4px 0 0">
-          栅格与仪器面板一一对应：横 10 格 = 时基 ×10，竖 8 格 = 每通道 V/div ×8；纵轴默认直接用仪器的 V/div 与偏置，
-          水平延迟 ≠ 0 时横轴刻度、触发点 ▼（t=0）和波形一起按仪器偏移；信号太小时可点「自适应」仅放大本机显示。
+          栅格与仪器面板一一对应：横 10 格 = 时基 ×10，竖 8 格 = 每通道 V/div ×8；横纵轴只标「每格多少」（纵轴左右分别是 CH1 / CH2 的 V/格，横轴是时基/格），
+          纵轴默认直接用仪器的 V/div 与偏置，水平延迟 ≠ 0 时触发点 ▼（t=0）和波形一起按仪器偏移；信号太小时可点「自适应」仅放大本机显示。
           右侧「测量结果」里的 <b>Pk-Pk / 频率</b> 是仪器自动测量直读（4 个测量槽位，约每 1.2 秒刷新），
           <b>Vrms / Vavg / Vmax / Vmin</b> 由本机按当前帧回读波形计算（8 位量化，作补充）；点按通道读数卡可开关该通道显示。
           底部的 <b>CH1 / CH2 / 时基 / 触发 / 采集</b> 徽章显示关键设置，<b>点按任一徽章</b>展开该组全部设置
@@ -1860,7 +1860,7 @@ function paintScope(g, W, H, o) {
   // 画布越大, 字号/边距/线宽按比例放大 (基准 980px 宽, 上限 1.8 倍), 全屏后不至于字太小
   const k = Math.max(1, Math.min(1.8, W / 980));
   const font = `${(11 * k).toFixed(1)}px "JetBrains Mono", Consolas, monospace`;
-  const padL = 58 * k, padR = 58 * k, padT = 22 * k, padB = 24 * k;
+  const padL = 66 * k, padR = 66 * k, padT = 22 * k, padB = 24 * k;
   const pw = W - padL - padR;
   const ph = H - padT - padB;
   const cw = pw / COLS, chh = ph / ROWS;
@@ -1942,13 +1942,11 @@ function paintScope(g, W, H, o) {
     view[ch] = { y: ys, x0: w.x0 || 0, dx: w.dx || 0, vdiv, off, fit };
   });
 
-  // ---- 纵轴刻度: 左 = CH1, 右 = CH2 (各自独立 v/div) ----
+  // ---- 纵轴: 左 = CH1, 右 = CH2, 只标「每格多少」 (与示波器面板 V/div 一致) ----
   const axes = [
     { ch: 1, side: 'left' },
     { ch: 2, side: 'right' },
   ];
-  // 每格都标 (格高够时), 数值 = 该网格线对应的电压, 与仪器面板的格线一一对应
-  const axStep = chh >= 24 * k ? 1 : 2;
   const zeroMarks = [];
   axes.forEach(ax => {
     const vw = view[ax.ch];
@@ -1956,13 +1954,10 @@ function paintScope(g, W, H, o) {
     const vdiv = vw.vdiv > 0 ? vw.vdiv : 0;
     if (!vdiv) return;
     g.fillStyle = SCOPE_CH[ax.ch].color;
-    g.globalAlpha = 0.85;
+    g.globalAlpha = 0.9;
     g.textAlign = ax.side === 'left' ? 'right' : 'left';
     const lx = ax.side === 'left' ? padL - 8 * k : padL + pw + 8 * k;
-    for (let j = 0; j <= ROWS; j += axStep) {
-      const v = vw.off + (ROWS / 2 - j) * vdiv;
-      g.fillText(fmtDivV(v), lx, padT + chh * j + 4 * k);
-    }
+    g.fillText(`${fmtDivV(vdiv)}/格`, lx, padT + ph / 2 + 4 * k);
     g.globalAlpha = 1;
     // 0V(通道偏置) 位置色标: 画在绘图区内侧, 波形之后补画, 免得被波形盖住
     const zd = py((0 - vw.off) / vdiv);
@@ -1971,18 +1966,12 @@ function paintScope(g, W, H, o) {
     }
   });
 
-  // ---- 横轴时间刻度 (10 格 = 时基 ×10; 左边缘 = 记录起点 x0, 触发点 0s 按仪器水平延迟定位) ----
+  // ---- 横轴: 只标「每格多少」(时基/格), 触发点 0s 仍用顶部 ▼ 标记 ----
   if (tdiv) {
     g.font = font;
-    const allDiv = cw >= 46 * k;      // 格宽够就每格都标, 否则隔一格标 (但保留 0s 那一格)
-    for (let i = 0; i <= COLS; i++) {
-      const t = tL + i * tdiv;
-      const isZero = Math.abs(t) < tdiv * 0.01;
-      if (!allDiv && i % 2 !== 0 && !isZero) continue;
-      g.fillStyle = isZero ? cText : cText2;
-      g.textAlign = 'center';
-      g.fillText(isZero ? '0s' : fmtTime(t), padL + cw * i, padT + ph + 16 * k);
-    }
+    g.fillStyle = cText;
+    g.textAlign = 'left';
+    g.fillText(`${fmtTime(tdiv)}/格`, padL, padT + ph + 16 * k);
     // 触发点标记 (仪器顶部的小 ▼ 标记): t=0 的位置; 水平延迟为 0 时正好在屏幕中心
     const tx = padL + cw * ((0 - tL) / tdiv);
     if (tx >= padL - 1 && tx <= padL + pw + 1) {
