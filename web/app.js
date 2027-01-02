@@ -1617,7 +1617,7 @@ function scopePanelHtml(d) {
       <details class="hint-fold">
         <summary>说明 / 提示</summary>
         <p class="hint" style="margin:4px 0 0">
-          栅格与仪器面板一一对应：横 10 格 = 时基 ×10，竖 8 格 = 每通道 V/div ×8；横纵轴只标「每格多少」（纵轴左右分别是 CH1 / CH2 的 V/格，横轴是时基/格），
+          栅格与仪器面板一一对应：横 10 格 = 时基 ×10，竖 8 格 = 每通道 V/div ×8；纵轴不写刻度，通道档位看画布顶部 <b>CH1/CH2 x.xx V/div</b>（或下方徽章），横轴左下角标时基/格。
           纵轴默认直接用仪器的 V/div 与偏置，水平延迟 ≠ 0 时触发点 ▼（t=0）和波形一起按仪器偏移；信号太小时可点「自适应」仅放大本机显示。
           右侧「测量结果」里的 <b>Pk-Pk / 频率</b> 是仪器自动测量直读（4 个测量槽位，约每 1.2 秒刷新），
           <b>Vrms / Vavg / Vmax / Vmin</b> 由本机按当前帧回读波形计算（8 位量化，作补充）；点按通道读数卡可开关该通道显示。
@@ -1860,7 +1860,7 @@ function paintScope(g, W, H, o) {
   // 画布越大, 字号/边距/线宽按比例放大 (基准 980px 宽, 上限 1.8 倍), 全屏后不至于字太小
   const k = Math.max(1, Math.min(1.8, W / 980));
   const font = `${(11 * k).toFixed(1)}px "JetBrains Mono", Consolas, monospace`;
-  const padL = 66 * k, padR = 66 * k, padT = 22 * k, padB = 24 * k;
+  const padL = 58 * k, padR = 58 * k, padT = 22 * k, padB = 24 * k;
   const pw = W - padL - padR;
   const ph = H - padT - padB;
   const cw = pw / COLS, chh = ph / ROWS;
@@ -1942,7 +1942,7 @@ function paintScope(g, W, H, o) {
     view[ch] = { y: ys, x0: w.x0 || 0, dx: w.dx || 0, vdiv, off, fit };
   });
 
-  // ---- 纵轴: 左 = CH1, 右 = CH2, 只标「每格多少」 (与示波器面板 V/div 一致) ----
+  // ---- 纵轴: 不带文字标注 —— 每通道的 V/div 已写在画布顶部 HUD (CH1/CH2 x.xxV/div) 和下方设置徽章里 ----
   const axes = [
     { ch: 1, side: 'left' },
     { ch: 2, side: 'right' },
@@ -1953,12 +1953,6 @@ function paintScope(g, W, H, o) {
     if (!vw) return;
     const vdiv = vw.vdiv > 0 ? vw.vdiv : 0;
     if (!vdiv) return;
-    g.fillStyle = SCOPE_CH[ax.ch].color;
-    g.globalAlpha = 0.9;
-    g.textAlign = ax.side === 'left' ? 'right' : 'left';
-    const lx = ax.side === 'left' ? padL - 8 * k : padL + pw + 8 * k;
-    g.fillText(`${fmtDivV(vdiv)}/格`, lx, padT + ph / 2 + 4 * k);
-    g.globalAlpha = 1;
     // 0V(通道偏置) 位置色标: 画在绘图区内侧, 波形之后补画, 免得被波形盖住
     const zd = py((0 - vw.off) / vdiv);
     if (zd > padT - 1 && zd < padT + ph + 1) {
