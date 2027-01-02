@@ -756,10 +756,16 @@ class DSOX1102G:
         self._meas_ready = False
         try:
             self.link.write(":WAVeform:FORMat BYTE")
-            # 点数模式用 MAXimum: 运行中取"测量记录"(实测 62500 点, 32ns/点),
-            # 停采后取"原始采集记录"(最多 10 万点, 20ns/点), 读取代价几乎不变。
+            # 点数模式用 MAXimum: 运行中取"测量记录"(实测 62500 点),
+            # 停采后取"原始采集记录"(实测 100000 点), 读取代价几乎不变。
             self.link.write(":WAVeform:POINts:MODE MAXimum")
-            self.link.write(f":WAVeform:POINts {self.MAX_POINTS}")
+            # MAXimum 模式下点数由仪器按当前采集状态决定 (RUN 62500 / STOP 100000)。
+            # 直接写一个超过当前上限的数会被仪器拒收, 报 -222 "Data out of range"
+            # 并在示波器面板上弹错 (真机实测: RUN 时写 100000 必报)。
+            # 所以先问上限: 只有上限比 MAX_POINTS 大时才写 MAX_POINTS 作封顶。
+            cur = int(round(parse_float(self.link.query(":WAVeform:POINts?"))))
+            if cur > self.MAX_POINTS:
+                self.link.write(f":WAVeform:POINts {self.MAX_POINTS}")
         except InstrumentError:
             pass
         self._drain_errors()

@@ -1056,10 +1056,15 @@ class Bench:
             dev.state["fps"] = fps if prev <= 0 else prev * 0.65 + fps * 0.35
             dev.meta["error"] = ""
         # 节流: 补足到设定周期, 降低对仪器自身采集/屏幕的打扰
-        if gap > 0:
+        # 分段睡: "暂停"档 gap 很大 (86400s), 用户切回其他档位时要立刻醒来,
+        # 否则采集线程会一直睡到天亮, 界面卡在 0 帧/秒
+        while gap > 0:
+            if float(dev.state.get("frame_gap") or 0.0) != gap:
+                break                       # 档位被改 → 立即结束等待
             remain = gap - (time.time() - now)
-            if remain > 0:
-                time.sleep(remain)
+            if remain <= 0:
+                break
+            time.sleep(min(remain, 0.05))
 
     def scope_action(self, dev_id: str, action: str) -> dict:
         """示波器操作: run / stop / single / auto / ch1 / ch2 (通道开关)。"""

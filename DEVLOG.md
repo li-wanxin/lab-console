@@ -640,3 +640,18 @@ STOP 100000 点 dx0=50ns（4762 点×1.05µs=5.0001ms）；capture 100000 点 -1
 
 **验证**: 本地服务 + 模拟示波器截图 1600×900 (深/浅色)、1280×800、CH1/触发徽章弹层展开均正常;
 四套回归 (test_scope_hi / test_api_automation / test_mcp / test_power_preset) 全过。README 同步新布局描述。
+
+## 修两处真机问题：连接报 Data out of range / 回读暂停后切档卡在 0 帧 (2027-01-02，未发版)
+
+**现象 1**: 连接真机 DSOX1102G 时示波器面板弹出 (错误队列) `-222,"Data out of range"`。
+- 根因: `DSOX1102G.__init__` 固定写 `:WAVeform:POINts 100000`。MAXimum 模式下点数由仪器按当前采集状态决定，
+  RUN 时上限只有 62500，写 100000 超出范围被拒 → 仪器报 -222 (被 `_drain_errors` 吞掉，但面板上会弹错)。
+- 修复 (`instruments.py`): 设 `:WAVeform:POINts:MODE MAXimum` 后先 `:WAVeform:POINts?` 问上限，
+  仅当上限 > `MAX_POINTS` 时才写 `MAX_POINTS` 封顶；正常运行 (小上限) 不再写。
+- 真机验证: 连接后错误队列 `+0,"No error"`；RUN 62500 点、STOP 100000 点均正常；顺手把探测时抬高的仪器点数设置恢复回 10 万。
+
+**现象 2**: 回读档位曾切到「暂停」后再切回「标准」，示波器页一直 0.0 帧/秒、等待波形数据。
+- 根因: `_scope_poll` 的节流 `time.sleep(remain)`，「暂停」档 gap=86400s → 采集线程睡死，改档只改
+  `frame_gap` 不会唤醒线程。
+- 修复 (`app.py`): 节流改为 50ms 分片睡眠，每片检查 `frame_gap` 是否已改，改了就立即结束等待。
+- 实测: pause → 帧不再增长；切 mid/fast → 1 秒内恢复约 4.5 帧/秒。
