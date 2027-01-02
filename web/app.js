@@ -1618,7 +1618,7 @@ function scopePanelHtml(d) {
         <summary>说明 / 提示</summary>
         <p class="hint" style="margin:4px 0 0">
           栅格与仪器面板一一对应：横 10 格 = 时基 ×10，竖 8 格 = 每通道 V/div ×8；栅格铺满画布，横纵轴的分度值统一写在画布顶部（<b>CH1/CH2 x.xx V/div</b> 与 <b>时基 x/div</b>）。
-          纵轴默认直接用仪器的 V/div 与偏置，各通道 0V（偏置）位置用同色虚线贯穿并标 <b>CHx 0V</b>；水平延迟 ≠ 0 时触发点 ▼（t=0）和波形一起按仪器偏移；信号太小时可点「自适应」仅放大本机显示。
+          纵轴默认直接用仪器的 V/div 与偏置，各通道 0V（偏置）位置用同色虚线贯穿，并在栅格左侧画 <b>通道号 + 接地符号 + 小箭头</b>（与示波器面板一致），箭头尖指的高度就是该通道的 0V；水平延迟 ≠ 0 时触发点 ▼（t=0）和波形一起按仪器偏移；信号太小时可点「自适应」仅放大本机显示。
           右侧「测量结果」里的 <b>Pk-Pk / 频率</b> 是仪器自动测量直读（4 个测量槽位，约每 1.2 秒刷新），
           <b>Vrms / Vavg / Vmax / Vmin</b> 由本机按当前帧回读波形计算（8 位量化，作补充）；点按通道读数卡可开关该通道显示。
           底部的 <b>CH1 / CH2 / 时基 / 触发 / 采集</b> 徽章显示关键设置，<b>点按任一徽章</b>展开该组全部设置
@@ -1861,7 +1861,8 @@ function paintScope(g, W, H, o) {
   const k = Math.max(1, Math.min(1.8, W / 980));
   const font = `${(11 * k).toFixed(1)}px "JetBrains Mono", Consolas, monospace`;
   // 边距只留一点余量: 刻度文字已全部挪到顶部 HUD / 去掉, 栅格铺满画布 (左右不再留空白)
-  const padL = 10 * k, padR = 10 * k, padT = 22 * k, padB = 10 * k;
+  // 左边留 32k 给似真机的「通道号 + 接地符号 + 小箭头」0V 标记, 右边 10k; 其余铺满
+  const padL = 32 * k, padR = 10 * k, padT = 22 * k, padB = 10 * k;
   const pw = W - padL - padR;
   const ph = H - padT - padB;
   const cw = pw / COLS, chh = ph / ROWS;
@@ -1957,7 +1958,7 @@ function paintScope(g, W, H, o) {
     // 0V(通道偏置) 位置: 贯穿的虚线 + 边缘色标三角 + `CHx 0V` 文字, 让零轴一目了然
     const zd = py((0 - vw.off) / vdiv);
     if (zd > padT - 1 && zd < padT + ph + 1) {
-      zeroMarks.push({ side: ax.side, zd, color: SCOPE_CH[ax.ch].color, ch: ax.ch });
+      zeroMarks.push({ zd, color: SCOPE_CH[ax.ch].color, ch: ax.ch });
     }
   });
 
@@ -2020,47 +2021,55 @@ function paintScope(g, W, H, o) {
   g.restore();
 
   // 零轴 (各通道 0V/偏置位置) 最后画, 压在波形上面才看得见:
-  // 同色虚线贯穿绘图区 + 边缘三角色标 + 带底色的 `CHx 0V` 小标签
-  const bgInset = css.getPropertyValue('--inset').trim() || '#0e141c';
+  // 参照示波器面板实拍 (:DISPlay:DATA? PNG): 栅格左边界处「通道号 + 接地符号(三横) + 右指小三角」,
+  // 外加同色虚线沿 0V 高度贯穿绘图区
   zeroMarks.forEach(m => {
-    // 1) 零轴虚线 (压在波形上面, 加粗一点才显眼)
+    // 1) 零轴虚线
     g.save();
     g.strokeStyle = m.color;
-    g.globalAlpha = 0.85;
+    g.globalAlpha = 0.65;
     g.setLineDash([5 * k, 5 * k]);
-    g.lineWidth = 1.25 * Math.min(1.5, k);
+    g.lineWidth = 1.2 * Math.min(1.5, k);
     g.beginPath();
     g.moveTo(padL, m.zd);
     g.lineTo(padL + pw, m.zd);
     g.stroke();
     g.restore();
-    // 2) 边缘三角色标
-    const ax0 = m.side === 'left' ? padL + 0.5 : padL + pw - 0.5;
-    const dir = m.side === 'left' ? 1 : -1;
+
+    // 2) 左侧接地标记 (接地符号+箭头), 贴在栅格左边界外侧
+    //    零位太靠下时把接地符号翻到线的上方, 不跑出画布
+    const flip = (m.zd + 19 * k > padT + ph) ? -1 : 1;
+    g.save();
+    g.strokeStyle = m.color;
     g.fillStyle = m.color;
+    g.lineWidth = 1.7 * Math.min(1.5, k);
+    g.lineCap = 'butt';
+    // 小三角箭头: 尖端顶着栅格左边界, 指向零位高度
     g.beginPath();
-    g.moveTo(ax0, m.zd);
-    g.lineTo(ax0 + dir * 7 * k, m.zd - 4 * k);
-    g.lineTo(ax0 + dir * 7 * k, m.zd + 4 * k);
+    g.moveTo(padL, m.zd);
+    g.lineTo(padL - 6.5 * k, m.zd - 3.8 * k);
+    g.lineTo(padL - 6.5 * k, m.zd + 3.8 * k);
     g.closePath();
     g.fill();
-    // 3) `CHx 0V` 标签 (垫一块底色 + 同色细边, 避免和波形挤在一起看不清)
-    const label = `CH${m.ch} 0V`;
-    g.font = `600 ${(11 * k).toFixed(1)}px "JetBrains Mono", Consolas, monospace`;
-    const tw = g.measureText(label).width;
-    const bx = m.side === 'left' ? padL + 10 * k : padL + pw - 10 * k - tw - 8 * k;
-    const nearTop = m.zd - 18 * k < padT + 10 * k;
-    const by = nearTop ? m.zd + 6 * k : m.zd - 19 * k;   // 标签框顶; 太靠上就翻到线下面
-    g.globalAlpha = 0.92;
-    g.fillStyle = bgInset;
-    g.fillRect(bx, by, tw + 8 * k, 16 * k);
-    g.globalAlpha = 1;
-    g.strokeStyle = m.color;
-    g.lineWidth = 1;
-    g.strokeRect(bx + 0.5, by + 0.5, tw + 8 * k - 1, 16 * k - 1);
-    g.fillStyle = m.color;
-    g.textAlign = 'left';
-    g.fillText(label, bx + 4 * k, by + 12 * k);
+    // 连接线: 箭头尾部 → 左折 → 竖杆向下到接地第一横
+    g.beginPath();
+    g.moveTo(padL - 6.5 * k, m.zd);
+    g.lineTo(padL - 12 * k, m.zd);
+    g.lineTo(padL - 12 * k, m.zd + flip * 9 * k);
+    g.stroke();
+    // 接地符号三横: 上宽下窄
+    [[9 * k, 7 * k], [12.4 * k, 4.4 * k], [15.8 * k, 1.8 * k]].forEach(([dy, hw]) => {
+      g.beginPath();
+      g.moveTo(padL - 12 * k - hw, m.zd + flip * dy);
+      g.lineTo(padL - 12 * k + hw, m.zd + flip * dy);
+      g.stroke();
+    });
+    // 通道号 (实机是 "1"/"2" 放在接地符号左侧)
+    g.font = `700 ${(12 * k).toFixed(1)}px "JetBrains Mono", Consolas, monospace`;
+    g.textAlign = 'right';
+    g.textBaseline = 'middle';
+    g.fillText(String(m.ch), padL - 21.5 * k, m.zd + 1 * k);
+    g.restore();
   });
 
   // ---- 角落读数 (像真机的 HUD) ----
