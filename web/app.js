@@ -1617,7 +1617,7 @@ function scopePanelHtml(d) {
       <details class="hint-fold">
         <summary>说明 / 提示</summary>
         <p class="hint" style="margin:4px 0 0">
-          栅格与仪器面板一一对应：横 10 格 = 时基 ×10，竖 8 格 = 每通道 V/div ×8；纵轴不写刻度，通道档位看画布顶部 <b>CH1/CH2 x.xx V/div</b>（或下方徽章），横轴左下角标时基/格。
+          栅格与仪器面板一一对应：横 10 格 = 时基 ×10，竖 8 格 = 每通道 V/div ×8；栅格铺满画布，横纵轴的分度值统一写在画布顶部（<b>CH1/CH2 x.xx V/div</b> 与 <b>时基 x/div</b>）。
           纵轴默认直接用仪器的 V/div 与偏置，水平延迟 ≠ 0 时触发点 ▼（t=0）和波形一起按仪器偏移；信号太小时可点「自适应」仅放大本机显示。
           右侧「测量结果」里的 <b>Pk-Pk / 频率</b> 是仪器自动测量直读（4 个测量槽位，约每 1.2 秒刷新），
           <b>Vrms / Vavg / Vmax / Vmin</b> 由本机按当前帧回读波形计算（8 位量化，作补充）；点按通道读数卡可开关该通道显示。
@@ -1860,7 +1860,8 @@ function paintScope(g, W, H, o) {
   // 画布越大, 字号/边距/线宽按比例放大 (基准 980px 宽, 上限 1.8 倍), 全屏后不至于字太小
   const k = Math.max(1, Math.min(1.8, W / 980));
   const font = `${(11 * k).toFixed(1)}px "JetBrains Mono", Consolas, monospace`;
-  const padL = 58 * k, padR = 58 * k, padT = 22 * k, padB = 24 * k;
+  // 边距只留一点余量: 刻度文字已全部挪到顶部 HUD / 去掉, 栅格铺满画布 (左右不再留空白)
+  const padL = 10 * k, padR = 10 * k, padT = 22 * k, padB = 10 * k;
   const pw = W - padL - padR;
   const ph = H - padT - padB;
   const cw = pw / COLS, chh = ph / ROWS;
@@ -1960,12 +1961,9 @@ function paintScope(g, W, H, o) {
     }
   });
 
-  // ---- 横轴: 只标「每格多少」(时基/格), 触发点 0s 仍用顶部 ▼ 标记 ----
+  // ---- 横轴: 不再在轴边写文字 (时基/div 已挪到顶部 HUD), 只保留触发点 0s 的顶部 ▼ 标记 ----
   if (tdiv) {
     g.font = font;
-    g.fillStyle = cText;
-    g.textAlign = 'left';
-    g.fillText(`${fmtTime(tdiv)}/格`, padL, padT + ph + 16 * k);
     // 触发点标记 (仪器顶部的小 ▼ 标记): t=0 的位置; 水平延迟为 0 时正好在屏幕中心
     const tx = padL + cw * ((0 - tL) / tdiv);
     if (tx >= padL - 1 && tx <= padL + pw + 1) {
@@ -2052,6 +2050,13 @@ function paintScope(g, W, H, o) {
     g.fillText(label, hx, padT - 7 * k);
     hx += g.measureText(label).width + 16 * k;      // 按实际文字宽度推进, 窄画面也不会挤成一团
   });
+  // 横轴分度值（时基/div）与纵轴 V/div 一起放在图表顶部 HUD
+  if (tdiv) {
+    const tlabel = `时基 ${fmtTime(tdiv)}/div`;
+    g.fillStyle = cText;
+    g.fillText(tlabel, hx, padT - 7 * k);
+    hx += g.measureText(tlabel).width + 16 * k;
+  }
   if (o.hudRight) {
     g.textAlign = 'right';
     const rx = padL + pw;
